@@ -44,6 +44,8 @@ Public portfolio POC for a Founding CTO application at iSellForYou (cart recover
 - Time-dependent code takes `now` as a parameter; tests use fixed instants.
 - Holdout journeys are never contacted but are always tracked.
 - Voice: the AI disclosure is fixed text and always first; the model only requests actions, effects go through the same consent/quiet-hours gates; no card data on calls; no voicemail.
+- Money moves **only** through `postEntry()` (balanced, idempotent, append-only; DB triggers enforce it). Never update balances directly. Store FX details on the entry.
+- Billing credits only with evidence before the order (human link click / our code / answered call) inside 72 h; never holdout.
 - Redaction erases PII everywhere; only opted-out phones survive as HMAC(pepper, phone) in `suppression_list` (ADR-0023).
 
 ## Roadmap

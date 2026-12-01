@@ -13,6 +13,18 @@ export interface ShopifyClient {
     accessToken: string,
     d: { code: string; percent: number; endsAt: string },
   ): Promise<{ id: string }>;
+  /** Billing API one-time app charge (top-up on the Shopify bill). */
+  createOneTimeCharge(
+    shop: string,
+    accessToken: string,
+    c: { name: string; amount: string; returnUrl: string; test: boolean },
+  ): Promise<{ id: string; confirmationUrl: string }>;
+  getOneTimeCharge(
+    shop: string,
+    accessToken: string,
+    id: string,
+  ): Promise<{ id: string; status: string }>;
+  tagOrder(shop: string, accessToken: string, orderGid: string, tags: string[]): Promise<void>;
 }
 
 export const WEBHOOK_TOPICS = [
@@ -22,6 +34,8 @@ export const WEBHOOK_TOPICS = [
   'ORDERS_PAID',
   'ORDERS_UPDATED',
   'APP_UNINSTALLED',
+  'REFUNDS_CREATE',
+  'APP_PURCHASES_ONE_TIME_UPDATE',
 ];
 
 export class HttpShopifyClient implements ShopifyClient {
@@ -94,6 +108,59 @@ export class HttpShopifyClient implements ShopifyClient {
     if (!r.codeDiscountNode)
       throw new Error(`discount create rejected: ${r.userErrors.map((e) => e.message).join('; ')}`);
     return { id: r.codeDiscountNode.id };
+  }
+
+  async createOneTimeCharge(
+    shop: string,
+    accessToken: string,
+    c: { name: string; amount: string; returnUrl: string; test: boolean },
+  ) {
+    const data = await this.graphql<{
+      appPurchaseOneTimeCreate: {
+        appPurchaseOneTime: { id: string } | null;
+        confirmationUrl: string | null;
+        userErrors: { message: string }[];
+      };
+    }>(
+      shop,
+      accessToken,
+      `mutation Charge($name: String!, $price: MoneyInput!, $returnUrl: URL!, $test: Boolean) {
+        appPurchaseOneTimeCreate(name: $name, price: $price, returnUrl: $returnUrl, test: $test) {
+          appPurchaseOneTime { id } confirmationUrl userErrors { message }
+        }
+      }`,
+      {
+        name: c.name,
+        price: { amount: c.amount, currencyCode: 'USD' },
+        returnUrl: c.returnUrl,
+        test: c.test,
+      },
+    );
+    const r = data.appPurchaseOneTimeCreate;
+    if (!r.appPurchaseOneTime || !r.confirmationUrl)
+      throw new Error(`charge rejected: ${r.userErrors.map((e) => e.message).join('; ')}`);
+    return { id: r.appPurchaseOneTime.id, confirmationUrl: r.confirmationUrl };
+  }
+
+  async getOneTimeCharge(shop: string, accessToken: string, id: string) {
+    const data = await this.graphql<{ node: { id: string; status: string } | null }>(
+      shop,
+      accessToken,
+      `query Charge($id: ID!) { node(id: $id) { ... on AppPurchaseOneTime { id status } } }`,
+      { id },
+    );
+    if (!data.node) throw new Error('charge not found');
+    return data.node;
+  }
+
+  async tagOrder(shop: string, accessToken: string, orderGid: string, tags: string[]) {
+    const data = await this.graphql<{ tagsAdd: { userErrors: { message: string }[] } }>(
+      shop,
+      accessToken,
+      `mutation Tag($id: ID!, $tags: [String!]!) { tagsAdd(id: $id, tags: $tags) { userErrors { message } } }`,
+      { id: orderGid, tags },
+    );
+    if (data.tagsAdd.userErrors.length) throw new Error('tagsAdd rejected');
   }
 
   async registerWebhooks(shop: string, accessToken: string, callbackUrl: string, topics: string[]) {

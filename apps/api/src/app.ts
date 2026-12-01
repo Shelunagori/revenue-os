@@ -31,6 +31,9 @@ import { createLlmProvider, type LlmProvider } from './modules/llm/providers.js'
 import { SimulatedVoiceProvider, TwilioVoiceProvider } from './modules/voice/providers.js';
 import { placeAiCall, purgeTranscripts } from './modules/voice/core.js';
 import { voiceApiRoutes } from './modules/voice/routes.js';
+import { billingRoutes, linkRoutes } from './modules/billing/routes.js';
+import { BILLING_QUEUES, evaluateCredit, tagCreditedOrder } from './modules/billing/credits.js';
+import { refreshFx } from './modules/billing/fx-store.js';
 
 export interface AppDeps {
   queue?: Queue;
@@ -134,10 +137,12 @@ export async function buildApp(env: Env, deps: AppDeps = {}): Promise<FastifyIns
       await v1.register(ingestionApiRoutes, { prefix: '/ingestion', db });
       await v1.register(journeyRoutes, { db, queue, deps: journeyDeps, clock });
       await v1.register(voiceApiRoutes, { db, queue, deps: journeyDeps, clock });
+      await v1.register(billingRoutes, { db, deps: journeyDeps, clock });
     },
     { prefix: '/api/v1' },
   );
   await app.register(webhookRoutes, { prefix: '/webhooks', db, env, queue });
+  await app.register(linkRoutes, { db, clock });
   await app.register(twilioRoutes, { prefix: '/webhooks/twilio', db, queue, deps: journeyDeps });
 
   // The worker lives in this process (Render free has no background workers).
@@ -168,6 +173,18 @@ export async function buildApp(env: Env, deps: AppDeps = {}): Promise<FastifyIns
       await purgeTranscripts(db);
     });
     await queue.schedule(JOURNEY_QUEUES.purgeTranscripts, '17 3 * * *');
+    await queue.work(BILLING_QUEUES.evaluate, (data) =>
+      evaluateCredit(db, queue, journeyDeps, data as { tenantId: string; creditId: string }),
+    );
+    await queue.work(BILLING_QUEUES.tag, (data) =>
+      tagCreditedOrder(db, journeyDeps, data as { tenantId: string; creditId: string }),
+    );
+    await queue.work(BILLING_QUEUES.fx, async () => {
+      await refreshFx(db);
+    });
+    // ECB publishes ~16:00 CET on working days; refresh shortly after and once at boot.
+    await queue.schedule(BILLING_QUEUES.fx, '30 15 * * 1-5');
+    await queue.enqueue(BILLING_QUEUES.fx, {}, { singletonKey: 'fx-boot' });
   }
   app.addHook('onClose', async () => queue.stop());
 

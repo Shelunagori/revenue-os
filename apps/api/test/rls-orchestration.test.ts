@@ -143,3 +143,42 @@ describe('RLS on Phase 4 tables', () => {
     await expect(asTenant(a, `DELETE FROM call_turns`)).rejects.toThrow(/permission denied/);
   });
 });
+
+describe('RLS on Phase 5 (billing) tables', () => {
+  it('ledger, credits, links, refunds and top-ups are tenant-isolated; queue_user and other tenants see nothing', async () => {
+    const tables = ['ledger_accounts', 'journal_entries', 'journal_postings', 'topups'];
+    for (const t of tables) {
+      const own = (await asTenant(a, `SELECT tenant_id FROM ${t}`)).rows;
+      expect(own.length, t).toBeGreaterThan(0); // register() funds each tenant through the real top-up path
+      expect(new Set(own.map((r) => r.tenant_id)), t).toEqual(new Set([a]));
+      expect((await asTenant(null, `SELECT 1 FROM ${t}`)).rowCount, t).toBe(0);
+    }
+    for (const t of ['tracked_links', 'link_clicks', 'credits', 'refunds']) {
+      expect((await asTenant(null, `SELECT 1 FROM ${t}`)).rowCount, t).toBe(0);
+    }
+    const { QUEUE_URL } = await import('./db-urls.js');
+    const pg = (await import('pg')).default;
+    const q = new pg.Client({ connectionString: QUEUE_URL });
+    await q.connect();
+    for (const t of [...tables, 'credits', 'fx_rates'])
+      await expect(q.query(`SELECT 1 FROM public.${t}`), t).rejects.toThrow(/permission denied/);
+    await q.end();
+  });
+
+  it('tenant A cannot post into tenant B accounts', async () => {
+    const bWallet = (
+      await ownerQuery(
+        `SELECT id FROM ledger_accounts WHERE tenant_id = $1 AND kind = 'merchant_wallet'`,
+        [b],
+      )
+    ).rows[0].id;
+    await expect(
+      asTenant(
+        a,
+        `WITH e AS (INSERT INTO journal_entries (tenant_id, kind, idempotency_key, description) VALUES ($1, 'fee', 'steal', 'x') RETURNING id)
+         INSERT INTO journal_postings (entry_id, tenant_id, account_id, amount_minor, currency) SELECT id, $1, $2, 100, 'USD' FROM e`,
+        [a, bWallet],
+      ),
+    ).rejects.toThrow(/tenant mismatch|row-level security|violates foreign key/);
+  });
+});

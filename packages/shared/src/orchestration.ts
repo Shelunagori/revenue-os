@@ -205,3 +205,91 @@ export const ClaimResponse = z.object({
   consent: z.object({ sms: z.string(), voice: z.string() }).passthrough(),
 });
 export type ClaimResponse = z.infer<typeof ClaimResponse>;
+
+/* --------------------------------- billing --------------------------------- */
+export const TopupBody = z
+  .object({
+    amountMajor: z.union([z.literal(50), z.literal(100), z.literal(250), z.literal(500)]),
+    simulated: z.boolean().optional(),
+  })
+  .strict();
+export const BillingSettingsBody = z
+  .object({ feePercent: z.number().min(0).max(50).multipleOf(0.01) })
+  .strict();
+export const WalletResponse = z.object({
+  currency: z.string(),
+  balanceMinor: z.number(),
+  debtMinor: z.number(),
+  paused: z.boolean(),
+});
+export type WalletResponse = z.infer<typeof WalletResponse>;
+export const LedgerResponse = z.object({
+  entries: z.array(
+    z.object({
+      id: z.string().uuid(),
+      kind: z.enum(['topup', 'fee', 'fee_reversal']),
+      description: z.string(),
+      walletAmountMinor: z.number(),
+      currency: z.string(),
+      fx: z.record(z.string(), z.unknown()).nullable(),
+      createdAt: z.string(),
+    }),
+  ),
+});
+export type LedgerResponse = z.infer<typeof LedgerResponse>;
+export const CreditsResponse = z.object({
+  credits: z.array(
+    z.object({
+      id: z.string().uuid(),
+      orderExternalId: z.string(),
+      status: z.enum(['pending', 'credited', 'not_credited']),
+      reasons: z.array(z.string()),
+      orderAmountMinor: z.number().nullable(),
+      orderCurrency: z.string().nullable(),
+      feeMinor: z.number().nullable(),
+      feeCurrency: z.string().nullable(),
+      reversedFeeMinor: z.number(),
+      taggedOnShopify: z.boolean(),
+      evaluatedAt: z.string().nullable(),
+    }),
+  ),
+});
+export type CreditsResponse = z.infer<typeof CreditsResponse>;
+export const IncrementalityQuery = z
+  .object({
+    from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  })
+  .strict()
+  .refine((q) => q.from <= q.to, { message: 'from must be <= to' });
+const Arm = z.object({
+  journeys: z.number(),
+  converted: z.number(),
+  rate: z.number().nullable(),
+  ci95: z.tuple([z.number(), z.number()]),
+});
+export const IncrementalityReport = z.object({
+  from: z.string(),
+  to: z.string(),
+  method: z.string(),
+  treated: Arm,
+  holdout: Arm,
+  lift: z.object({
+    absolute: z.number().nullable(),
+    ci95: z.tuple([z.number(), z.number()]).nullable(),
+    relative: z.number().nullable(),
+    pValue: z.number().nullable(),
+  }),
+  revenue: z.object({
+    currency: z.string(),
+    treatedPerJourneyMinor: z.number().nullable(),
+    holdoutPerJourneyMinor: z.number().nullable(),
+    incrementalMinor: z.number().nullable(),
+    feesBilledMinor: z.number(),
+    unconvertedOrders: z.number(),
+  }),
+  significant: z.boolean(),
+  insufficientData: z.boolean(),
+  excludedOpenWindows: z.number(),
+});
+export type IncrementalityReport = z.infer<typeof IncrementalityReport>;

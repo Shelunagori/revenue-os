@@ -50,6 +50,8 @@ Money is **integer minor units** (`4999` = 49.99 EUR) with an uppercase ISO 4217
 | `declined_payment`   | `checkout_id, customer, currency, amount_minor` (+ `decline_reason`, `recovery_url`) | checkout → `payment_declined`                           |
 | `sale`               | `order_id, customer, currency, amount_minor` (+ `checkout_id`)                       | order created; linked checkout → `completed` (terminal) |
 
+| `refund` | `order_id, refund_id, currency, amount_minor` | refunds within 30 days of the order reverse our fee proportionally (partial refunds add up) |
+
 `customer` needs at least `email` or `phone`. Phones are normalized to E.164 (use `country_code` for local formats). `province_code` (e.g. `CA`, `NSW`) narrows the timezone for quiet hours in multi-zone countries (US, CA, AU).
 
 ## Consent (required before we contact anyone)
@@ -75,3 +77,18 @@ const ts = Math.floor(Date.now() / 1000);
 const body = JSON.stringify(event);
 const sig = 'v1=' + crypto.createHmac('sha256', secret).update(`${ts}.${body}`).digest('hex');
 ```
+
+## Refund event
+
+```json
+{
+  "id": "evt_r1",
+  "type": "refund",
+  "occurred_at": "2026-12-05T10:00:00Z",
+  "data": { "order_id": "ord_123", "refund_id": "re_1", "currency": "EUR", "amount_minor": 2500 }
+}
+```
+
+## Recovery links and credit
+
+Links we send are tracked short links (`https://<api>/r/<token>`) that redirect to your `recovery_url`. An order counts as recovered **by us** (and is billed) only if it happens within 72 h and the customer clicked our link (link-preview bots don't count), used our code (`discount_code` on `sale`), or answered our call.

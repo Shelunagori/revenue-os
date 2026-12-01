@@ -39,7 +39,9 @@ export const EnvSchema = z.object({
   // Shopify app credentials (Partner dashboard). Empty = Shopify features disabled.
   SHOPIFY_API_KEY: z.string().default(''),
   SHOPIFY_API_SECRET: z.string().default(''),
-  SHOPIFY_SCOPES: z.string().default('read_orders,read_customers,write_discounts'),
+  SHOPIFY_SCOPES: z.string().default('read_orders,write_orders,read_customers,write_discounts'),
+  // Billing API one-time charges in test mode (free on dev stores).
+  SHOPIFY_BILLING_TEST: bool.default(true),
   SHOPIFY_API_VERSION: z
     .string()
     .regex(/^\d{4}-\d{2}$/)
@@ -48,6 +50,8 @@ export const EnvSchema = z.object({
   APP_URL: z.string().url().default('http://localhost:3000'),
   // Public API origin Shopify should POST webhooks to (Render URL, not via Vercel).
   WEBHOOK_BASE_URL: z.string().url().default('http://localhost:4000'),
+  // Public base for tracked recovery links (<base>/r/<token>); defaults to WEBHOOK_BASE_URL.
+  LINK_BASE_URL: z.string().url().optional(),
   // pg-boss: Neon DIRECT (non-pooled) connection. Unset = no worker (enqueue disabled).
   QUEUE_DATABASE_URL: z.string().url().optional(),
   WORKER_ENABLED: bool.default(true),

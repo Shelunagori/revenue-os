@@ -181,7 +181,8 @@ describe('AI conversation (simulated provider, same core as Twilio)', () => {
     const sms = (await ownerQuery(`SELECT * FROM outbound_messages WHERE step = 'call_link'`))
       .rows[0];
     expect(sms).toMatchObject({ status: 'delivered', to_e164: PHONE });
-    expect(sms.body).toContain('https://shop.example/r/1');
+    expect(sms.body).toMatch(/\/r\/[A-Za-z0-9]{12}/); // tracked link, never the raw URL
+    expect(sms.body).not.toContain('shop.example');
     expect(await call()).toMatchObject({ outcome: 'link_sent', turns: 1 });
   });
 

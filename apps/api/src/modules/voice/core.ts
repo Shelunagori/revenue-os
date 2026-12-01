@@ -15,6 +15,9 @@ import { getSettings } from '../journeys/settings.js';
 import { sms2 } from '../messaging/templates.js';
 import { decideTurn, openingLine, type Decision, type Turn } from './agent.js';
 import { maskCardNumbers } from './guardrails.js';
+import { walletState } from '../billing/ledger.js';
+import { trackedLink } from '../billing/links.js';
+import { WALLET_RECHECK_MS } from '../journeys/engine.js';
 
 /*
  * One conversation core for every transport: Twilio webhooks and the simulator
@@ -124,6 +127,18 @@ export async function placeAiCall(
       await journeyEvent(tx, job.tenantId, task.journey_id, 'call_deferred_quiet_hours', {
         until: next.toISOString(),
       });
+      return null;
+    }
+    // Prepaid: no NEW contact while the wallet is empty (re-checked later).
+    if ((await walletState(tx, job.tenantId)).paused) {
+      const at = new Date(now.getTime() + WALLET_RECHECK_MS);
+      if (at >= new Date(j.expires_at)) return end('window_closed');
+      await tx
+        .updateTable('call_tasks')
+        .set({ not_before: at, updated_at: now })
+        .where('id', '=', task.id)
+        .execute();
+      await journeyEvent(tx, job.tenantId, task.journey_id, 'call_paused_wallet_empty', {});
       return null;
     }
     // Never stack contacts: keep the engine's 30 min gap after any SMS of this journey.
@@ -453,9 +468,21 @@ export async function onSpeech(
       if (m) sendIds.push(m.id);
     };
 
+    const tracked = async (step: string) =>
+      prep.j.recovery_url
+        ? trackedLink(tx, {
+            tenantId,
+            journeyId: call.journey_id,
+            step,
+            targetUrl: prep.j.recovery_url,
+            baseUrl: deps.env.LINK_BASE_URL ?? deps.env.WEBHOOK_BASE_URL,
+          })
+        : null;
+
     switch (decision.action) {
       case 'send_link': {
-        const link = prep.j.recovery_url ? ` ${prep.j.recovery_url}` : ' on our website';
+        const url = await tracked('call_link');
+        const link = url ? ` ${url}` : ' on our website';
         await queueSms(
           'call_link',
           `${prep.j.store}: Here is your secure link to complete your order:${link} Reply STOP to opt out.`,
@@ -477,7 +504,7 @@ export async function onSpeech(
             prep.settings.discountPercent,
             d.code,
             new Date(prep.j.expires_at),
-            prep.j.recovery_url,
+            await tracked('call_discount'),
           ),
         );
         break;

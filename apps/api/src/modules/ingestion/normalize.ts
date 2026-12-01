@@ -184,7 +184,9 @@ export function normalizeShopifyOrder(p: Json): NormalizedOrder {
 
 /* ------------------------------- Generic -------------------------------- */
 
-function genericConsents(c: GenericWebhookEvent['data']['customer']): ConsentInput[] {
+type GenericCustomerInput = Extract<GenericWebhookEvent, { type: 'sale' }>['data']['customer'];
+
+function genericConsents(c: GenericCustomerInput): ConsentInput[] {
   const phone = normalizePhone(c.phone, c.country_code);
   if (!phone || !c.consent) return [];
   return (['sms', 'voice'] as const).flatMap((channel) => {
@@ -203,7 +205,7 @@ function genericConsents(c: GenericWebhookEvent['data']['customer']): ConsentInp
   });
 }
 
-function genericCustomer(c: GenericWebhookEvent['data']['customer']): NormalizedCustomer {
+function genericCustomer(c: GenericCustomerInput): NormalizedCustomer {
   const phone = normalizePhone(c.phone, c.country_code);
   return {
     // Without a platform id, identify the person by contact (stable per tenant).
@@ -215,10 +217,51 @@ function genericCustomer(c: GenericWebhookEvent['data']['customer']): Normalized
   };
 }
 
+export interface NormalizedRefund {
+  source: Source;
+  externalId: string;
+  orderExternalId: string;
+  amountMinor: number;
+  currency: string;
+  refundedAt: string;
+}
+
+export function normalizeShopifyRefund(p: Json): NormalizedRefund | null {
+  const txs = Array.isArray(p.transactions) ? (p.transactions as Json[]) : [];
+  const ok = txs.filter((t) => t.kind === 'refund' && t.status === 'success');
+  if (!ok.length) return null;
+  const currency = required(ok[0]!.currency, 'currency').toUpperCase();
+  const amountMinor = ok.reduce(
+    (sum, t) => sum + toMinorUnits(required(t.amount, 'amount'), currency),
+    0,
+  );
+  return {
+    source: 'shopify',
+    externalId: required(p.id, 'id'),
+    orderExternalId: required(p.order_id, 'order_id'),
+    amountMinor,
+    currency,
+    refundedAt: required(p.created_at ?? p.processed_at, 'created_at'),
+  };
+}
+
 export function normalizeGeneric(e: GenericWebhookEvent): {
   checkout?: NormalizedCheckout;
   order?: NormalizedOrder;
+  refund?: NormalizedRefund;
 } {
+  if (e.type === 'refund') {
+    return {
+      refund: {
+        source: 'generic',
+        externalId: e.data.refund_id,
+        orderExternalId: e.data.order_id,
+        amountMinor: e.data.amount_minor,
+        currency: e.data.currency,
+        refundedAt: e.occurred_at,
+      },
+    };
+  }
   const customer = genericCustomer(e.data.customer);
   if (e.type === 'sale') {
     return {

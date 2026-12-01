@@ -118,7 +118,8 @@ describe('default journey: 30m SMS1 -> 2h call -> 24h SMS2 -> 72h expiry', () =>
       provider: 'simulated',
       status: 'delivered',
     });
-    expect(msgs[0].body).toContain('https://shop.example/r/1');
+    expect(msgs[0].body).toMatch(/\/r\/[A-Za-z0-9]{12}/); // tracked link, never the raw URL
+    expect(msgs[0].body).not.toContain('shop.example');
     expect(msgs[0].body).toContain('Reply STOP to opt out');
     j = await journey();
     expect(j).toMatchObject({ status: 'active', next_step: 'voice' });

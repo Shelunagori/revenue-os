@@ -115,6 +115,8 @@ export interface TenantSettingsTable {
   discount_percent: ColumnType<number, number | undefined, number>;
   holdout_percent: ColumnType<number, number | undefined, number>;
   human_threshold_minor: ColumnType<string, number | string | undefined, number | string>;
+  fee_bps: ColumnType<number, number | undefined, number>;
+  billing_currency: ColumnType<string, string | undefined, string>;
   updated_at: Timestamp;
 }
 
@@ -318,7 +320,135 @@ export interface CallTurnsTable {
   expires_at: Timestamp;
 }
 
+export interface LedgerAccountsTable {
+  id: Generated<string>;
+  tenant_id: string;
+  kind: 'merchant_wallet' | 'platform_revenue' | 'topup_clearing';
+  currency: string;
+  balance_minor: ColumnType<string, never, never>;
+  created_at: Timestamp;
+}
+
+export interface JournalEntriesTable {
+  id: Generated<string>;
+  tenant_id: string;
+  kind: 'topup' | 'fee' | 'fee_reversal';
+  idempotency_key: string;
+  description: string;
+  order_id: string | null;
+  fx: ColumnType<unknown, string | null | undefined, never>;
+  actor_user_id: string | null;
+  created_at: Timestamp;
+}
+
+export interface JournalPostingsTable {
+  id: Generated<string>;
+  entry_id: string;
+  tenant_id: string;
+  account_id: string;
+  amount_minor: ColumnType<string, number | string, never>;
+  currency: string;
+}
+
+export interface FxRatesTable {
+  currency: string;
+  rate_date: ColumnType<string, string, string>;
+  per_eur: ColumnType<string, number | string, number | string>;
+  fetched_at: Timestamp;
+}
+
+export interface TrackedLinksTable {
+  token: string;
+  tenant_id: string;
+  journey_id: string;
+  step: string;
+  target_url: string;
+  created_at: Timestamp;
+}
+
+export interface LinkClicksTable {
+  id: Generated<string>;
+  tenant_id: string;
+  token: string;
+  journey_id: string;
+  is_bot: boolean;
+  clicked_at: Timestamp;
+}
+
+export interface CreditsTable {
+  id: Generated<string>;
+  tenant_id: string;
+  order_id: string;
+  journey_id: string;
+  status: ColumnType<'pending' | 'credited' | 'not_credited', string | undefined, string>;
+  reasons: ColumnType<string[], string[] | undefined, string[]>;
+  fee_bps: number | null;
+  order_amount_minor: ColumnType<string | null, number | null | undefined, number | null>;
+  order_currency: string | null;
+  fee_minor: ColumnType<string | null, number | null | undefined, number | null>;
+  fee_currency: string | null;
+  reversed_fee_minor: ColumnType<string, number | undefined, number>;
+  fee_entry_id: string | null;
+  shopify_tagged_at: Timestamp | null;
+  evaluated_at: Timestamp | null;
+  created_at: Timestamp;
+}
+
+export interface RefundsTable {
+  id: Generated<string>;
+  tenant_id: string;
+  order_id: string;
+  source: 'shopify' | 'generic';
+  external_id: string;
+  amount_minor: ColumnType<string, number, never>;
+  currency: string;
+  refunded_at: Timestamp;
+  reversal_entry_id: string | null;
+  reversed_fee_minor: ColumnType<string, number | undefined, never>;
+  outcome: string;
+  created_at: Timestamp;
+}
+
+export interface TopupsTable {
+  id: Generated<string>;
+  tenant_id: string;
+  provider: 'shopify' | 'simulated';
+  amount_minor: ColumnType<string, number, never>;
+  currency: string;
+  status: ColumnType<'pending' | 'active' | 'declined' | 'expired', string | undefined, string>;
+  provider_ref: string | null;
+  test: ColumnType<boolean, boolean | undefined, boolean>;
+  entry_id: string | null;
+  created_by: string | null;
+  created_at: Timestamp;
+  confirmed_at: Timestamp | null;
+}
+
+export interface OrdersTable {
+  id: Generated<string>;
+  tenant_id: string;
+  source: 'shopify' | 'generic';
+  external_id: string;
+  checkout_external_id: string | null;
+  currency: string;
+  total_minor: string;
+  discount_codes: string[];
+  source_created_at: Timestamp | null;
+  source_updated_at: Timestamp;
+  created_at: Timestamp;
+}
+
 export interface Database {
+  orders: OrdersTable;
+  ledger_accounts: LedgerAccountsTable;
+  journal_entries: JournalEntriesTable;
+  journal_postings: JournalPostingsTable;
+  fx_rates: FxRatesTable;
+  tracked_links: TrackedLinksTable;
+  link_clicks: LinkClicksTable;
+  credits: CreditsTable;
+  refunds: RefundsTable;
+  topups: TopupsTable;
   calls: CallsTable;
   call_turns: CallTurnsTable;
   consent_attestations: ConsentAttestationsTable;

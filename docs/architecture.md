@@ -166,6 +166,27 @@ sequenceDiagram
 
 Human closers: masked queue → atomic claim (full phone revealed to the claimer, audited) → outcome (`do_not_call` revokes voice; `no_answer` + retry inside the customer's window) → optional Twilio bridge (flag).
 
+## Phase 5: wallet, credits, incrementality
+
+```mermaid
+flowchart LR
+  SMS[SMS with /r/token] -->|human click, bots flagged| CLK[(link_clicks)]
+  ORD[order webhook] -->|completes a contacted journey (never holdout)| CR[(credits: pending)]
+  CODE[our code on order] --> CR
+  CALL[answered call] -. evidence .-> EVAL
+  CLK -. evidence .-> EVAL
+  CR --> EVAL{minute ticker: evaluate<br/>within 72h AND click / code / call?}
+  EVAL -->|no| NC[not_credited]
+  EVAL -->|yes| FX[ECB rate on order date] --> FEE[fee entry: wallet -15% / revenue +]
+  FEE --> TAG[Shopify tagsAdd revenue-os]
+  TOP[top-up: Shopify bill or simulated] --> W[(merchant_wallet)]
+  FEE --> W
+  REF[refund within 30d] --> REV[proportional reversal entry] --> W
+  W -->|balance <= 0| PAUSE[pause NEW contact]
+```
+
+Ledger invariants (balanced entries, append-only, balance only via the posting trigger) live in Postgres (ADR-0027). The incrementality report compares treated vs holdout journeys intent-to-treat, with a Newcombe CI (ADR-0028).
+
 ## Refresh rotation and reuse detection
 
 ```mermaid

@@ -174,4 +174,81 @@ describe('HttpShopifyClient (contract)', () => {
       ).createDiscountCode('a.myshopify.com', 't', d),
     ).rejects.toThrow(/errors/);
   });
+
+  it('billing: one-time charge create + status, and tagsAdd on orders', async () => {
+    const f = fakeFetch([
+      json({
+        data: {
+          appPurchaseOneTimeCreate: {
+            appPurchaseOneTime: { id: 'gid://shopify/AppPurchaseOneTime/1' },
+            confirmationUrl: 'https://a/confirm',
+            userErrors: [],
+          },
+        },
+      }),
+      json({ data: { node: { id: 'gid://shopify/AppPurchaseOneTime/1', status: 'ACTIVE' } } }),
+      json({ data: { tagsAdd: { userErrors: [] } } }),
+    ]);
+    const c = new HttpShopifyClient('k', 's', '2026-10', f.fn);
+    expect(
+      await c.createOneTimeCharge('a.myshopify.com', 't', {
+        name: 'Top-up',
+        amount: '100.00',
+        returnUrl: 'https://r',
+        test: true,
+      }),
+    ).toEqual({
+      id: 'gid://shopify/AppPurchaseOneTime/1',
+      confirmationUrl: 'https://a/confirm',
+    });
+    expect(JSON.parse(String(f.calls[0]!.init.body)).variables).toEqual({
+      name: 'Top-up',
+      price: { amount: '100.00', currencyCode: 'USD' },
+      returnUrl: 'https://r',
+      test: true,
+    });
+    expect(
+      await c.getOneTimeCharge('a.myshopify.com', 't', 'gid://shopify/AppPurchaseOneTime/1'),
+    ).toEqual({ id: 'gid://shopify/AppPurchaseOneTime/1', status: 'ACTIVE' });
+    await c.tagOrder('a.myshopify.com', 't', 'gid://shopify/Order/9', ['revenue-os']);
+    expect(JSON.parse(String(f.calls[2]!.init.body)).variables).toEqual({
+      id: 'gid://shopify/Order/9',
+      tags: ['revenue-os'],
+    });
+  });
+
+  it('billing errors surface', async () => {
+    const bad = json({
+      data: {
+        appPurchaseOneTimeCreate: {
+          appPurchaseOneTime: null,
+          confirmationUrl: null,
+          userErrors: [{ message: 'not allowed' }],
+        },
+      },
+    });
+    await expect(
+      new HttpShopifyClient('k', 's', 'v', fakeFetch([bad]).fn).createOneTimeCharge(
+        'a.myshopify.com',
+        't',
+        { name: 'x', amount: '1.00', returnUrl: 'https://r', test: true },
+      ),
+    ).rejects.toThrow(/not allowed/);
+    await expect(
+      new HttpShopifyClient(
+        'k',
+        's',
+        'v',
+        fakeFetch([json({ data: { node: null } })]).fn,
+      ).getOneTimeCharge('a.myshopify.com', 't', 'x'),
+    ).rejects.toThrow(/not found/);
+    await expect(
+      new HttpShopifyClient(
+        'k',
+        's',
+        'v',
+        fakeFetch([json({ data: { tagsAdd: { userErrors: [{ message: 'x' }] } } })]).fn,
+      ).tagOrder('a.myshopify.com', 't', 'g', ['t']),
+    ).rejects.toThrow(/tagsAdd/);
+  });
 });

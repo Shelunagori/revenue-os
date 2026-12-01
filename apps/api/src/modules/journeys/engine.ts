@@ -10,6 +10,9 @@ import type { JourneyDeps } from './deps.js';
 import { journeyEvent } from './events.js';
 import { holdoutBucket } from './holdout.js';
 import { getSettings } from './settings.js';
+import { openCredit, tickBilling } from '../billing/credits.js';
+import { walletState } from '../billing/ledger.js';
+import { trackedLink } from '../billing/links.js';
 
 export const JOURNEY_QUEUES = {
   tick: 'journey.tick',
@@ -94,17 +97,21 @@ export async function onCheckoutCompleted(
 ) {
   const j = await tx
     .selectFrom('recovery_journeys')
-    .select(['id', 'status'])
+    .select(['id', 'status', 'is_holdout'])
     .where('checkout_id', '=', checkoutId)
     .forUpdate()
     .executeTakeFirst();
   if (!j || !['scheduled', 'active', 'holdout'].includes(j.status)) return;
   const status = j.status === 'scheduled' ? 'cancelled' : 'recovered';
+  // Billing: only journeys we actually worked (never holdout) open a credit to evaluate.
+  if (status === 'recovered' && !j.is_holdout && orderId)
+    await openCredit(tx, tenantId, j.id, orderId);
   await tx
     .updateTable('recovery_journeys')
     .set({
       status,
-      recovered_order_id: status === 'recovered' ? orderId : null,
+      // order kept for both outcomes: the incrementality report counts revenue intent-to-treat
+      recovered_order_id: orderId,
       next_step: null,
       next_step_at: null,
       ended_at: now,
@@ -122,9 +129,15 @@ export async function onCheckoutCompleted(
   );
 }
 
-export async function redeemDiscounts(tx: Tx, orderId: string, codes: string[]) {
+export async function redeemDiscounts(
+  tx: Tx,
+  orderId: string,
+  codes: string[],
+  tenantId?: string,
+  now: Date = new Date(),
+) {
   if (!codes.length) return;
-  await tx
+  const redeemed = await tx
     .updateTable('discount_codes')
     .set({ status: 'redeemed', redeemed_order_id: orderId })
     .where(
@@ -133,7 +146,18 @@ export async function redeemDiscounts(tx: Tx, orderId: string, codes: string[]) 
       codes.map((c) => c.toUpperCase()),
     )
     .where('status', '=', 'issued')
+    .returning(['journey_id'])
     .execute();
+  // Our code used on an order not linked to the checkout: the code proves the journey.
+  for (const r of tenantId ? redeemed : []) {
+    const j = await tx
+      .selectFrom('recovery_journeys')
+      .select(['checkout_id', 'status'])
+      .where('id', '=', r.journey_id)
+      .executeTakeFirst();
+    if (j && j.status === 'active')
+      await onCheckoutCompleted(tx, tenantId!, j.checkout_id, orderId, now);
+  }
 }
 
 /** Cancel everything not yet sent/placed for a journey. */
@@ -197,6 +221,8 @@ export async function tickJourneys(
       { singletonKey: t.id },
     );
   }
+  // Billing: evaluate pending credits, (re)try Shopify order tags.
+  await tickBilling(db, queue, limit);
   return rows.length;
 }
 
@@ -352,7 +378,12 @@ const event = (ctx: Ctx, type: string, detail: Record<string, unknown> = {}) =>
   journeyEvent(ctx.tx, ctx.tenantId, ctx.journey.id, type, detail);
 
 type Gate =
-  { ok: true; zones: string[] } | { ok: false; reason: string } | { ok: 'defer'; until: Date };
+  | { ok: true; zones: string[] }
+  | { ok: false; reason: string }
+  | { ok: 'defer'; until: Date; reason: 'quiet_hours' | 'wallet_empty' };
+
+/** Prepaid model: no NEW contact while the wallet is at or below zero (re-checked every 15 min). */
+export const WALLET_RECHECK_MS = 15 * MIN;
 
 async function gate(ctx: Ctx, channel: 'sms' | 'voice'): Promise<Gate> {
   const phone = ctx.checkout.phone_e164;
@@ -366,8 +397,44 @@ async function gate(ctx: Ctx, channel: 'sms' | 'voice'): Promise<Gate> {
   });
   const allowed = nextAllowedAt(ctx.now, zones);
   if (!allowed) return { ok: false, reason: 'unknown_timezone' };
-  if (allowed > ctx.now) return { ok: 'defer', until: allowed };
+  if (allowed > ctx.now) return { ok: 'defer', until: allowed, reason: 'quiet_hours' };
+  if ((await walletState(ctx.tx, ctx.tenantId)).paused) {
+    return {
+      ok: 'defer',
+      until: new Date(ctx.now.getTime() + WALLET_RECHECK_MS),
+      reason: 'wallet_empty',
+    };
+  }
   return { ok: true, zones };
+}
+
+async function deferEvent(
+  ctx: Ctx,
+  step: JourneyStep,
+  g: { until: Date; reason: 'quiet_hours' | 'wallet_empty' },
+) {
+  if (g.reason === 'quiet_hours')
+    return event(ctx, 'deferred_quiet_hours', { step, until: g.until.toISOString() });
+  // one "paused" entry per pause, not one per re-check
+  const last = await ctx.tx
+    .selectFrom('journey_events')
+    .select('type')
+    .where('journey_id', '=', ctx.journey.id)
+    .orderBy('id', 'desc')
+    .executeTakeFirst();
+  if (last?.type !== 'paused_wallet_empty') await event(ctx, 'paused_wallet_empty', { step });
+}
+
+const linkBase = (ctx: Ctx) => ctx.deps.env.LINK_BASE_URL ?? ctx.deps.env.WEBHOOK_BASE_URL;
+async function recoveryLink(ctx: Ctx, step: string): Promise<string | null> {
+  if (!ctx.checkout.recovery_url) return null;
+  return trackedLink(ctx.tx, {
+    tenantId: ctx.tenantId,
+    journeyId: ctx.journey.id,
+    step,
+    targetUrl: ctx.checkout.recovery_url,
+    baseUrl: linkBase(ctx),
+  });
 }
 
 /** Returns the time of the next step (or null if the journey ended). */
@@ -390,7 +457,7 @@ async function runStep(ctx: Ctx, step: JourneyStep): Promise<Date | null> {
           : ['expire', ctx.journey.expires_at];
       const g = await gate(ctx, 'sms');
       if (g.ok === 'defer') {
-        await event(ctx, 'deferred_quiet_hours', { step, until: g.until.toISOString() });
+        await deferEvent(ctx, step, g);
         return setNext(ctx, step, g.until);
       }
       if (!g.ok) {
@@ -399,7 +466,7 @@ async function runStep(ctx: Ctx, step: JourneyStep): Promise<Date | null> {
       }
       let body: string;
       if (step === 'sms1') {
-        body = sms1(ctx.storeName, ctx.checkout.recovery_url);
+        body = sms1(ctx.storeName, await recoveryLink(ctx, 'sms1'));
       } else {
         const code = await issueDiscount(ctx);
         body = sms2(
@@ -407,7 +474,7 @@ async function runStep(ctx: Ctx, step: JourneyStep): Promise<Date | null> {
           ctx.settings.discountPercent,
           code,
           ctx.journey.expires_at,
-          ctx.checkout.recovery_url,
+          await recoveryLink(ctx, 'sms2'),
         );
       }
       const simulated =
@@ -438,7 +505,7 @@ async function runStep(ctx: Ctx, step: JourneyStep): Promise<Date | null> {
       const following = offset(ctx, ctx.settings.sms2DelayMin);
       const g = await gate(ctx, 'voice');
       if (g.ok === 'defer') {
-        await event(ctx, 'deferred_quiet_hours', { step, until: g.until.toISOString() });
+        await deferEvent(ctx, step, g);
         return setNext(ctx, 'voice', g.until);
       }
       if (!g.ok) {

@@ -5,6 +5,7 @@ import { Suspense, useEffect } from 'react';
 import { IntegrationsPanel } from '../../components/IntegrationsPanel';
 import { JourneysPanel } from '../../components/JourneysPanel';
 import { CallsPanel } from '../../components/CallsPanel';
+import { BillingPanel } from '../../components/BillingPanel';
 import { HumanQueuePanel } from '../../components/HumanQueuePanel';
 import { useAuth } from '../../lib/auth';
 
@@ -48,6 +49,16 @@ function Dashboard() {
           </div>
         ))}
       </section>
+      {params.get('topup') === 'ok' && (
+        <p className="mt-6 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">
+          Top-up confirmed on your Shopify bill.
+        </p>
+      )}
+      {params.get('topup') && params.get('topup') !== 'ok' && (
+        <p className="mt-6 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
+          Top-up {params.get('topup')}.
+        </p>
+      )}
       {params.get('shopify') === 'connected' && (
         <p className="mt-6 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">
           Shopify store connected.
@@ -60,6 +71,7 @@ function Dashboard() {
       )}
       {me.user.role !== 'platform_admin' && (
         <>
+          <BillingPanel />
           <JourneysPanel />
           <CallsPanel />
           <HumanQueuePanel />

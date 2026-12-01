@@ -34,8 +34,7 @@ Things noticed during a phase but deliberately not done. Each item names the pha
 - **Shopify Checkout UI extension** for separate, explicit voice consent (today voice comes from the merchant attestation + SMS consent).
 - **Dedicated sender numbers per tenant** (or a Messaging Service with sender pool) instead of the shared trial number. Inbound routing then becomes exact.
 - **Generic-store discount redemption:** local codes are issued in SMS 2, but a generic merchant has no API to validate them at checkout yet (`GET /api/v1/discounts/:code` + webhook). Phase 6.
-- **Cart-value threshold currency:** `human_threshold_minor` is compared in the cart's currency. Multi-currency merchants need a converted comparison. Phase 5 (with shop-currency totals).
-- **Link click tracking** (short links in SMS) for attribution signals. Phase 5.
+- **Cart-value threshold currency:** `human_threshold_minor` is compared in the cart's currency. Could now reuse the ECB conversion (Phase 6).
 - **Twilio Advanced Opt-Out** must be disabled on the messaging service (we send our own confirmations). Document in deploy steps.
 - **SSE through the Vercel rewrite:** works locally. Verify streaming isn't buffered on Vercel at deploy; the client already falls back by reconnecting every 2 s.
 - **Per-tenant contact frequency caps across journeys** (a customer with 3 abandoned carts gets 3 journeys). Add "one active journey per phone" or a daily cap. Phase 6.
@@ -52,3 +51,15 @@ Things noticed during a phase but deliberately not done. Each item names the pha
 - **Call recording**: intentionally none (consent + storage); transcripts only.
 - **Streaming voice** (ADR-0024 triggers).
 - **Per-turn latency metrics** (STT→reply) to drive the ADR-0024 decision. Phase 7.
+
+## From Phase 5
+
+- **Revenue CI** in the incrementality report (bootstrap / delta method); today the revenue lift is a point estimate.
+- **Platform-level pooled incrementality** across merchants (platform_admin, audited path).
+- **Statements / invoices** (monthly PDF per merchant from the ledger) and reconciliation of Shopify charges vs `topup` entries.
+- **Billing currency other than USD** for Shopify charges (Billing API supports some merchant currencies). Today USD.
+- **Auto top-up** (threshold-based) and low-balance email/SMS to the merchant.
+- **Fee on order edits** (an order total increased after crediting): today the fee is fixed at credit time; only refunds adjust it.
+- **ECB outage:** if no rate arrives for days, credits stay pending (safe). Add an alert.
+- **Link click by forwarding** (the customer forwards the SMS) counts as a click; acceptable, noted.
+- **k6 concurrent wallet race test** (Phase 7).

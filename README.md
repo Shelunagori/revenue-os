@@ -1,6 +1,6 @@
 # Revenue OS
 
-The platform layer for cart recovery at 1,000+ merchants: checkout ingestion, consent-aware SMS → AI voice → human orchestration, compliance (consent, STOP, quiet hours), and a double-entry prepaid wallet. It is a portfolio POC, built in phases. **Phases 1–4 (foundation, ingestion, orchestration + compliance, AI voice + human closers) are done.**
+The platform layer for cart recovery at 1,000+ merchants: checkout ingestion, consent-aware SMS → AI voice → human orchestration, compliance (consent, STOP, quiet hours), and a double-entry prepaid wallet. It is a portfolio POC, built in phases. **Phases 1–5 (foundation, ingestion, orchestration + compliance, AI voice + human closers, wallet + attribution) are done.**
 
 - Architecture: [docs/architecture.md](docs/architecture.md)
 - Decisions: [docs/adr/](docs/adr/) · [docs/decisions-log.md](docs/decisions-log.md) · [docs/pending.md](docs/pending.md)
@@ -43,6 +43,10 @@ Real SMS: set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER`, a
 ## AI voice and human closers
 
 At +2 h (voice consent only) the dialer calls the customer. In simulated mode, open **Calls** on the dashboard: _Answer as customer_ (or _Send to voicemail_), then talk to the agent (`yes text me the link`, `is there a discount?`, `can I talk to a person?`, `stop calling me`). The agent always opens with the automated-assistant disclosure. Its LLM is set by `LLM_PROVIDER` (`groq` default; without a key a deterministic fallback agent runs). High-value carts and "talk to a person" go to the **Human closer queue**: claim (reveals the phone), record the outcome, or bridge the call through Twilio (`HUMAN_BRIDGE_ENABLED=true`). Real calls: Twilio trial + verified numbers. See ADR-0024–0026.
+
+## Wallet, billing and incrementality
+
+Prepaid, like iSellForYou: top up **$50 / $100 / $250 / $500** (Shopify stores pay on their Shopify bill via the Billing API in test mode; others use a simulated top-up). We bill **15%** (configurable) of each order credited to us: within 72 h of the checkout, after a human clicked our tracked link, used our code, or answered our call. Credited Shopify orders are tagged `revenue-os`. Refunds within 30 days reverse the fee proportionally. Orders in other currencies are converted with the day's ECB rate, stored on the ledger entry. At a zero balance, new contact pauses; fees for earlier contacts still apply (shown as debt). The **Incrementality** card compares treated vs the 10% holdout with a 95% CI (ADR-0027–0029).
 
 ## "Server is waking up"
 

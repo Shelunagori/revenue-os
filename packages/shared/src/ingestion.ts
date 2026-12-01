@@ -121,10 +121,26 @@ export const SaleEvent = z
   })
   .strict();
 
+export const RefundEvent = z
+  .object({
+    ...Envelope,
+    type: z.literal('refund'),
+    data: z
+      .object({
+        order_id: ExternalId,
+        refund_id: ExternalId,
+        currency: Currency,
+        amount_minor: AmountMinor.refine((v) => v > 0, 'must be > 0'),
+      })
+      .strict(),
+  })
+  .strict();
+
 export const GenericWebhookEvent = z.discriminatedUnion('type', [
   AbandonedCheckoutEvent,
   DeclinedPaymentEvent,
   SaleEvent,
+  RefundEvent,
 ]);
 export type GenericWebhookEvent = z.infer<typeof GenericWebhookEvent>;
 

@@ -15,11 +15,18 @@ import {
 class FakeShopify implements ShopifyClient {
   exchanges: { shop: string; code: string }[] = [];
   registrations: { shop: string; token: string; callbackUrl: string; topics: string[] }[] = [];
-  scope = 'read_orders,read_customers,write_discounts';
+  scope = 'read_orders,write_orders,read_customers,write_discounts';
   failRegistration = false;
   async createDiscountCode() {
     return { id: 'gid://x' };
   }
+  async createOneTimeCharge() {
+    return { id: 'gid://c', confirmationUrl: 'https://x' };
+  }
+  async getOneTimeCharge() {
+    return { id: 'gid://c', status: 'PENDING' };
+  }
+  async tagOrder() {}
   async exchangeCode(shop: string, code: string) {
     this.exchanges.push({ shop, code });
     return { accessToken: `shpat_${code}`, scope: this.scope };
@@ -45,7 +52,7 @@ beforeEach(async () => {
   await resetDb();
   shopify.exchanges = [];
   shopify.registrations = [];
-  shopify.scope = 'read_orders,read_customers,write_discounts';
+  shopify.scope = 'read_orders,write_orders,read_customers,write_discounts';
   shopify.failRegistration = false;
   const r = await register(app);
   owner = { token: r.body.accessToken, tenantId: r.body.user.tenantId };
@@ -93,7 +100,9 @@ describe('POST /integrations/shopify/install', () => {
     expect(url.origin).toBe('https://acme.myshopify.com');
     expect(url.pathname).toBe('/admin/oauth/authorize');
     expect(url.searchParams.get('client_id')).toBe('test_client_id');
-    expect(url.searchParams.get('scope')).toBe('read_orders,read_customers,write_discounts');
+    expect(url.searchParams.get('scope')).toBe(
+      'read_orders,write_orders,read_customers,write_discounts',
+    );
     expect(url.searchParams.get('redirect_uri')).toBe(
       'http://localhost:3000/api/v1/integrations/shopify/callback',
     );
