@@ -52,7 +52,7 @@ Public portfolio POC for a Founding CTO application at iSellForYou (cart recover
 
 ## Roadmap
 
-1. Foundation ✅ 2. Ingestion (Shopify + generic webhook, idempotency, out-of-order events) 3. Orchestration + compliance (SMS → AI voice → human, consent ledger, STOP, quiet hours) 4. Voice agent + human handoff 5. Double-entry wallet ledger + holdout-based incremental attribution 6. Dashboard UI + big seed 7. Proof: tests, k6 (incl. concurrent wallet race), README.
+1. Foundation ✅ 2. Ingestion ✅ (Shopify + generic webhook, idempotency, out-of-order events) 3. Orchestration + compliance (SMS → AI voice → human, consent ledger, STOP, quiet hours) 4. Voice agent + human handoff 5. Double-entry wallet ledger + holdout-based incremental attribution 6. Dashboard UI + big seed 7. Proof: tests, k6 (incl. concurrent wallet race), README ✅
 
 ## Commands
 

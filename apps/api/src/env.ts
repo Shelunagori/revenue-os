@@ -77,6 +77,8 @@ export const EnvSchema = z.object({
   HUMAN_BRIDGE_ENABLED: bool.default(false),
   // One-click demo logins (seeded demo accounts only).
   DEMO_LOGIN_ENABLED: bool.default(true),
+  // "Reset demo" budget per IP per 10 minutes (re-seeds a whole store).
+  DEMO_RESET_PER_10MIN: z.coerce.number().int().min(1).max(1000).default(3),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
 });
 export type Env = z.infer<typeof EnvSchema>;

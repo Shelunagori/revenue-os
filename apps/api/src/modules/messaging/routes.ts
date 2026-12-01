@@ -35,7 +35,12 @@ const FROM_TWILIO: Record<string, string> = {
 
 export async function twilioRoutes(
   app: FastifyInstance,
-  { db, queue, deps }: { db: Db; queue: Queue; deps: JourneyDeps },
+  {
+    db,
+    queue,
+    deps,
+    clock = () => new Date(),
+  }: { db: Db; queue: Queue; deps: JourneyDeps; clock?: () => Date },
 ) {
   app.removeAllContentTypeParsers();
   app.addContentTypeParser('*', { parseAs: 'buffer', bodyLimit: 64 * 1024 }, (_req, body, done) =>
@@ -63,23 +68,30 @@ export async function twilioRoutes(
     return params;
   };
 
-  await twilioVoiceRoutes(app, { db, queue, deps, verified });
+  await twilioVoiceRoutes(app, { db, queue, deps, verified, clock });
 
   app.post('/sms', noLimit, async (req, reply) => {
     const p = verified(req);
     if (!p.MessageSid || !p.From) throw new AppError('VALIDATION_ERROR', 'Missing Twilio fields');
-    const since = new Date(Date.now() - 30 * 86_400_000);
+    const now = clock();
+    const since = new Date(now.getTime() - 30 * 86_400_000);
     const { rows } = await sql<{
       tenant_id: string;
     }>`SELECT * FROM sms_inbound_tenants(${p.From}, ${since})`.execute(db);
     const message = rows.length
-      ? await handleInbound(db, queue, deps, {
-          tenantIds: rows.map((r) => r.tenant_id),
-          provider: 'twilio',
-          providerMessageId: p.MessageSid,
-          from: p.From,
-          body: p.Body ?? '',
-        })
+      ? await handleInbound(
+          db,
+          queue,
+          deps,
+          {
+            tenantIds: rows.map((r) => r.tenant_id),
+            provider: 'twilio',
+            providerMessageId: p.MessageSid,
+            from: p.From,
+            body: p.Body ?? '',
+          },
+          now,
+        )
       : null;
     return reply.code(200).header('content-type', 'text/xml; charset=utf-8').send(twiml(message));
   });
@@ -105,7 +117,7 @@ export async function twilioRoutes(
         .set({
           status,
           error: status === 'failed' ? `twilio_${p.ErrorCode ?? 'unknown'}` : null,
-          updated_at: new Date(),
+          updated_at: clock(),
         })
         .where('id', '=', row.id)
         .execute();

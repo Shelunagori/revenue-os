@@ -44,7 +44,11 @@ export class PgBossQueue implements Queue {
 
   constructor(
     connectionString: string,
-    private readonly workOpts: { pollingIntervalSeconds?: number } = {},
+    private readonly workOpts: {
+      pollingIntervalSeconds?: number;
+      batchSize?: number;
+      concurrency?: number;
+    } = {},
   ) {
     this.boss = new PgBoss({
       connectionString,
@@ -86,6 +90,11 @@ export class PgBossQueue implements Queue {
     });
   }
 
+  /**
+   * Batched, concurrent worker: fetch up to `batchSize` jobs per poll, run them in
+   * parallel, report each job's own outcome (a failure retries only that job).
+   * The previous default (1 job per 2 s poll) capped ingestion at ~0.5 events/s (k6 finding).
+   */
   async work(
     name: string,
     handler: (data: Record<string, unknown>) => Promise<void>,
@@ -93,9 +102,18 @@ export class PgBossQueue implements Queue {
     await this.ensure(name);
     await this.boss.work<Record<string, unknown>>(
       name,
-      { pollingIntervalSeconds: this.workOpts.pollingIntervalSeconds ?? 2 },
+      {
+        batchSize: this.workOpts.batchSize ?? 25,
+        localConcurrency: this.workOpts.concurrency ?? 4,
+        pollingIntervalSeconds: this.workOpts.pollingIntervalSeconds ?? 0.5,
+        perJobResults: true,
+      },
       async (jobs) => {
-        for (const job of jobs) await handler(job.data);
+        const results = await Promise.allSettled(jobs.map((job) => handler(job.data)));
+        return jobs.map((job, i) => ({
+          id: job.id,
+          status: results[i]!.status === 'fulfilled' ? ('completed' as const) : ('failed' as const),
+        }));
       },
     );
   }

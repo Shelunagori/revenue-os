@@ -6,6 +6,6 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     include: ['test/**/*.test.{ts,tsx}'],
-    setupFiles: ['./test/setup.ts'],
+    setupFiles: ['../../packages/config/fake-clock.ts', './test/setup.ts'],
   },
 });

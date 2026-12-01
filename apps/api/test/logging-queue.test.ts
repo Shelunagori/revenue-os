@@ -90,3 +90,22 @@ describe('end to end with the real pg-boss worker', () => {
     expect((await ownerQuery('SELECT status FROM checkouts')).rows[0].status).toBe('open');
   }, 30_000);
 });
+
+describe('pg-boss batching', () => {
+  it('works jobs in batches: one failing job does not fail (or re-run) its siblings', async () => {
+    const q = new PgBossQueue(QUEUE_URL, { pollingIntervalSeconds: 0.5 });
+    const seen: Record<string, number> = {};
+    const name = `test.batch.${Date.now()}`;
+    await q.work(name, async (data) => {
+      const k = String(data.k);
+      seen[k] = (seen[k] ?? 0) + 1;
+      if (k === 'bad') throw new Error('boom');
+    });
+    for (const k of ['a', 'b', 'bad', 'c']) await q.enqueue(name, { k });
+    for (let i = 0; i < 40 && !(seen.a && seen.b && seen.c && (seen.bad ?? 0) >= 2); i++)
+      await new Promise((r) => setTimeout(r, 250));
+    expect(seen).toMatchObject({ a: 1, b: 1, c: 1 });
+    await q.stop();
+    expect(seen.bad).toBeGreaterThanOrEqual(2); // retried on its own
+  }, 30_000);
+});

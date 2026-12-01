@@ -19,7 +19,10 @@ const call = (status: string) => ({
   createdAt: '2026-12-01T12:01:00Z',
 });
 
-beforeEach(() => vi.restoreAllMocks());
+beforeEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
 
 describe('CallsPanel (simulated voice)', () => {
   it('answer as customer shows the disclosure; speaking appends the agent reply', async () => {
@@ -154,3 +157,47 @@ describe('HumanQueuePanel', () => {
     );
   });
 });
+
+describe('plain-language labels', () => {
+  it('calls and closer tasks show words, not internal codes', async () => {
+    // Frozen clock (Date only, so testing-library timers still run).
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-01T15:00:00Z'));
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/calls'))
+        return json(200, { calls: [{ ...call('completed'), outcome: 'link_sent' }] });
+      if (url.endsWith('/human-queue'))
+        return json(200, {
+          tasks: [
+            {
+              id: T1,
+              journeyId: C1,
+              reason: 'cart_above_threshold',
+              status: 'pending',
+              notBefore: '2026-12-01T14:00:00Z',
+              notAfter: '2026-12-01T20:00:00Z',
+              phoneMasked: '+49*******678',
+              claimedBy: null,
+              attempts: 0,
+              totalMinor: 25000,
+              currency: 'EUR',
+            },
+          ],
+        });
+      if (url.endsWith('/settings/features')) return json(200, { humanBridge: false });
+      return json(404, {});
+    });
+    render(<CallsPanel />);
+    expect(await screen.findByText('Talked, sent the cart link')).toBeTruthy();
+    expect(screen.queryByText(/link_sent/)).toBeNull();
+    cleanupAndRender();
+    expect(await screen.findByText(/Big cart/)).toBeTruthy();
+    expect(screen.getByText(/window closes in 5 h/i)).toBeTruthy();
+    expect(screen.queryByText(/cart_above_threshold/)).toBeNull();
+  });
+});
+
+function cleanupAndRender() {
+  render(<HumanQueuePanel />);
+}

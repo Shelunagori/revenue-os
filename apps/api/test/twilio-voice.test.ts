@@ -51,7 +51,8 @@ beforeAll(async () => {
   queue = new RecordingQueue();
   app = await makeApp(
     { TWILIO_AUTH_TOKEN: AUTH, TWILIO_ACCOUNT_SID: 'ACtest', TWILIO_FROM_NUMBER: '+15005550006' },
-    { queue },
+    // Frozen clock for the webhooks: just after the call is placed at 12:01Z (13:02 in Berlin).
+    { queue, clock: () => new Date('2026-12-01T12:02:00Z') },
   );
 });
 afterAll(async () => {

@@ -58,7 +58,11 @@ export function OverviewView({ data }: { data: Overview }) {
 
       <section className="section">
         <h2 className="section-title">Last 30 days</h2>
-        <div className="mt-4 h-56 w-full" aria-label="Recovered revenue per day">
+        <div
+          className="mt-4 h-56 w-full"
+          role="img"
+          aria-label="Recovered revenue per day, last 30 days"
+        >
           <ResponsiveContainer>
             <AreaChart
               data={data.daily.map((d) => ({ ...d, recovered: d.recoveredMinor / 100 }))}

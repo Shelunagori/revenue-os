@@ -67,5 +67,13 @@ Things noticed during a phase but deliberately not done. Each item names the pha
 - **Journey list pagination/filters UI** (API has status + limit; add search by order id, date range).
 - **Agent profile + presence** for closers (phone stored, availability), see Phase 4 note.
 - **Operator: pooled incrementality across merchants** with CI (Phase 5 note) and CSV export.
-- **Accessibility audit** (axe) and visual regression snapshots in CI. Phase 7.
+- **Visual regression snapshots** in CI (axe gate done in Phase 7).
 - **Refresh-token rate limit** now 6× login per IP; revisit with per-user limiting behind the proxy.
+- **Free-tier smoke not run yet**: nothing is deployed. Run `k6/smoke-free-tier.js` after deploy (docs/deploy.md §8) and add the numbers, labelled "free tier, not representative".
+- **CI workflow not run on GitHub yet** (nothing pushed). CI k6 numbers will be on 2-vCPU runners, roughly half of the laptop numbers.
+- **SSE fan-out** via LISTEN/NOTIFY instead of per-tab polling; also verify Vercel doesn't buffer the stream (docs/scaling.md §6).
+- **A2P 10DLC / per-merchant numbers** before any real multi-merchant SMS (docs/scaling.md §1).
+- **Shared rate-limit store** (Postgres/Redis or edge) once there is more than one API instance.
+- **Split worker service + data retention/partitioning** (docs/scaling.md §2, §4).
+- **`dedupeEquivalent` (quiet-hours.ts) reads the current year from the wall clock** to group zones by their Jan/Jul offsets. Not time-of-day dependent; it should take `now` like the rest of the module.
+- **Clock-matrix CI job**: run `FAKE_NOW=… pnpm test` at night/evening/DST instants in CI (local only for now; Postgres `now()` is not shifted by the shim).

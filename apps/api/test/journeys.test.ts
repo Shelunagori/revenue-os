@@ -14,6 +14,7 @@ import {
   testJourneyDeps,
 } from './helpers.js';
 
+const CLOCK = new Date('2026-12-01T10:05:00Z');
 let app: FastifyInstance;
 let queue: RecordingQueue;
 let token: string;
@@ -25,7 +26,8 @@ const auth = () => ({ authorization: `Bearer ${token}` });
 
 beforeAll(async () => {
   queue = new RecordingQueue();
-  app = await makeApp({}, { queue });
+  // Frozen clock for the HTTP routes (fast-forward, simulator): 11:05 in Berlin.
+  app = await makeApp({}, { queue, clock: () => CLOCK });
 });
 afterAll(async () => {
   await app.close();
@@ -656,7 +658,7 @@ describe('journeys API, live stream, simulator', () => {
       headers: auth(),
     });
     expect(ff.statusCode).toBe(202);
-    expect(new Date((await journey()).next_step_at).getTime()).toBeLessThanOrEqual(Date.now());
+    expect(new Date((await journey()).next_step_at).getTime()).toBeLessThanOrEqual(CLOCK.getTime());
     await settings({ simulatedMode: false });
     const blocked = await app.inject({
       method: 'POST',

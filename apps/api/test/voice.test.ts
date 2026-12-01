@@ -365,8 +365,18 @@ describe('transcript retention (30 days)', () => {
       30 * 86_400_000,
     );
     const { purgeTranscripts } = await import('../src/modules/voice/core.js');
-    expect(await purgeTranscripts(testDb(), new Date(Date.now() + 29 * 86_400_000))).toBe(0);
-    expect(await purgeTranscripts(testDb(), new Date(Date.now() + 31 * 86_400_000))).toBe(1);
+    expect(
+      await purgeTranscripts(
+        testDb(),
+        new Date(T('2026-12-01T12:01:10Z').getTime() + 29 * 86_400_000),
+      ),
+    ).toBe(0);
+    expect(
+      await purgeTranscripts(
+        testDb(),
+        new Date(T('2026-12-01T12:01:10Z').getTime() + 31 * 86_400_000),
+      ),
+    ).toBe(1);
     expect(await turns()).toHaveLength(0);
   });
 });

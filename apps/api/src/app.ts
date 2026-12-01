@@ -156,7 +156,13 @@ export async function buildApp(env: Env, deps: AppDeps = {}): Promise<FastifyIns
   );
   await app.register(webhookRoutes, { prefix: '/webhooks', db, env, queue });
   await app.register(linkRoutes, { db, clock });
-  await app.register(twilioRoutes, { prefix: '/webhooks/twilio', db, queue, deps: journeyDeps });
+  await app.register(twilioRoutes, {
+    prefix: '/webhooks/twilio',
+    db,
+    queue,
+    deps: journeyDeps,
+    clock,
+  });
 
   // The worker lives in this process (Render free has no background workers).
   if (env.WORKER_ENABLED) {

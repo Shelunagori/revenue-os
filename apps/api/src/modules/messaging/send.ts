@@ -32,6 +32,18 @@ export async function sendMessage(
       .forUpdate()
       .executeTakeFirst();
     if (!m || m.status !== 'queued') return null;
+    // Last line of defence, before any gate (consent, quiet hours, deferral): a demo
+    // tenant's message is never handed to a real provider, even if it was stored as
+    // one (e.g. queued before the tenant became a demo). The DB trigger forbids
+    // storing new ones (migration 0010).
+    if (m.provider !== 'simulated' && (await isDemoTenant(tx, job.tenantId))) {
+      await tx
+        .updateTable('outbound_messages')
+        .set({ provider: 'simulated', updated_at: now })
+        .where('id', '=', m.id)
+        .execute();
+      m.provider = 'simulated';
+    }
 
     const cancel = async (reason: string) => {
       await tx
@@ -120,14 +132,12 @@ export async function sendMessage(
       }
     }
 
-    // Last line of defence: a demo tenant's message is never handed to a real provider.
-    const provider = (await isDemoTenant(tx, job.tenantId)) ? ('simulated' as const) : m.provider;
     await tx
       .updateTable('outbound_messages')
-      .set({ status: 'sending', provider, updated_at: now })
+      .set({ status: 'sending', updated_at: now })
       .where('id', '=', m.id)
       .execute();
-    return { ...m, provider };
+    return m;
   });
   if (!claimed) return;
 

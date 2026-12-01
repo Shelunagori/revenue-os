@@ -305,11 +305,11 @@ describe('ops helpers folded in from pending', () => {
 });
 
 describe('demo isolation guarantees', () => {
-  it('a demo tenant never uses Twilio (SMS, calls, call SMS, bridge, send-time), even with simulated mode off and Twilio configured', async () => {
+  it('creation layer: the app stores only simulated sends/calls for a demo tenant (DB trigger disabled), even with simulated mode off and Twilio configured', async () => {
     const { TwilioSmsProvider } = await import('../src/modules/messaging/providers.js');
     const { TwilioVoiceProvider } = await import('../src/modules/voice/providers.js');
     const { testJourneyDeps, RecordingQueue, runJourneys } = await import('./helpers.js');
-    const { sendMessage } = await import('../src/modules/messaging/send.js');
+    const testStartedAt = (await ownerQuery(`SELECT now() AS t`)).rows[0].t as Date;
     const sms: unknown[] = [];
     const calls: unknown[] = [];
     class TS extends TwilioSmsProvider {
@@ -336,49 +336,165 @@ describe('demo isolation guarantees', () => {
       twilio: new TS('AC', 't', '+1'),
       voice: { simulated: base.voice.simulated, twilio: new TV('AC', 't', '+1') },
     });
+    // Prove the application layer on its own: with the DB backstop off, a regression
+    // would store 'twilio' rows silently instead of failing.
+    await ownerQuery(
+      `ALTER TABLE outbound_messages DISABLE TRIGGER outbound_messages_demo_simulated`,
+    );
+    await ownerQuery(`ALTER TABLE calls DISABLE TRIGGER calls_demo_simulated`);
     await ownerQuery(`UPDATE tenant_settings SET simulated_mode = false WHERE tenant_id = $1`, [
       seeded.demoTenantId,
     ]);
-    // drive the live engine over the seeded in-flight journeys for the next 3 days
-    const q = new RecordingQueue();
-    for (let h = 1; h <= 72; h += 1)
-      await runJourneys(q, new Date(NOW.getTime() + h * 3_600_000), deps);
-    // a message somehow stored as twilio for the demo tenant is still sent simulated
-    const { rows } = await ownerQuery(
-      `INSERT INTO outbound_messages (tenant_id, step, to_e164, body, provider) VALUES ($1, 'manual', '+13055550123', 'x', 'twilio') RETURNING id`,
-      [seeded.demoTenantId],
-    );
-    await ownerQuery(
-      `INSERT INTO consent_events (tenant_id, phone_e164, channel, action, source, occurred_at) VALUES ($1, '+13055550123', 'sms', 'granted', 'manual', $2)`,
-      [seeded.demoTenantId, NOW],
-    );
+    try {
+      // drive the live engine over the seeded in-flight journeys for the next 3 days
+      const q = new RecordingQueue();
+      for (let h = 1; h <= 72; h += 1)
+        await runJourneys(q, new Date(NOW.getTime() + h * 3_600_000), deps);
+    } finally {
+      await ownerQuery(`UPDATE tenant_settings SET simulated_mode = true WHERE tenant_id = $1`, [
+        seeded.demoTenantId,
+      ]);
+      await ownerQuery(
+        `ALTER TABLE outbound_messages ENABLE TRIGGER outbound_messages_demo_simulated`,
+      );
+      await ownerQuery(`ALTER TABLE calls ENABLE TRIGGER calls_demo_simulated`);
+    }
+    expect(sms).toEqual([]);
+    expect(calls).toEqual([]);
+    // created_at is wall-clock, so bound by when this test started, not the fixed NOW
+    const live = (
+      await ownerQuery(
+        `SELECT provider, count(*)::int AS n FROM outbound_messages WHERE tenant_id = $1 AND created_at >= $2 GROUP BY provider`,
+        [seeded.demoTenantId, testStartedAt],
+      )
+    ).rows;
+    expect(live.length).toBeGreaterThan(0);
+    expect(live.every((r) => r.provider === 'simulated')).toBe(true);
+    for (const t of ['outbound_messages', 'calls'])
+      expect(
+        (
+          await ownerQuery(
+            `SELECT count(*)::int AS n FROM ${t} WHERE tenant_id = $1 AND provider = 'twilio'`,
+            [seeded.demoTenantId],
+          )
+        ).rows[0].n,
+      ).toBe(0);
+  }, 120_000);
+
+  it('DB layer: Postgres refuses to store a twilio message or call for a demo tenant (insert or update, as app_user or owner); real tenants are unaffected', async () => {
+    const { appClient } = await import('./helpers.js');
+    const tid = seeded.demoTenantId;
+    const asApp = async (q: string, params: unknown[]) => {
+      const c = appClient();
+      await c.connect();
+      try {
+        await c.query('BEGIN');
+        await c.query(`SELECT set_config('app.tenant_id', $1, true)`, [tid]);
+        return await c.query(q, params);
+      } finally {
+        await c.query('ROLLBACK').catch(() => {});
+        await c.end();
+      }
+    };
+    const msgSql = `INSERT INTO outbound_messages (tenant_id, step, to_e164, body, provider) VALUES ($1, 'manual', '+13055550123', 'x', $2) RETURNING id`;
+    await expect(asApp(msgSql, [tid, 'twilio'])).rejects.toThrow(/demo_tenant_real_provider/);
+    await expect(ownerQuery(msgSql, [tid, 'twilio'])).rejects.toThrow(/demo_tenant_real_provider/);
+    const ok = (await ownerQuery(msgSql, [tid, 'simulated'])).rows[0].id;
+    await expect(
+      ownerQuery(`UPDATE outbound_messages SET provider = 'twilio' WHERE id = $1`, [ok]),
+    ).rejects.toThrow(/demo_tenant_real_provider/);
+    await ownerQuery(`DELETE FROM outbound_messages WHERE id = $1`, [ok]);
+
+    const task = (
+      await ownerQuery(
+        `SELECT id, journey_id, to_e164 FROM call_tasks WHERE tenant_id = $1 LIMIT 1`,
+        [tid],
+      )
+    ).rows[0];
+    const callSql = `INSERT INTO calls (tenant_id, call_task_id, journey_id, mode, provider, to_e164) VALUES ($1, $2, $3, 'ai', $4, $5) RETURNING id`;
+    await expect(
+      ownerQuery(callSql, [tid, task.id, task.journey_id, 'twilio', task.to_e164]),
+    ).rejects.toThrow(/demo_tenant_real_provider/);
+    const okCall = (
+      await ownerQuery(callSql, [tid, task.id, task.journey_id, 'simulated', task.to_e164])
+    ).rows[0].id;
+    await expect(
+      ownerQuery(`UPDATE calls SET provider = 'twilio' WHERE id = $1`, [okCall]),
+    ).rejects.toThrow(/demo_tenant_real_provider/);
+    await ownerQuery(`DELETE FROM calls WHERE id = $1`, [okCall]);
+
+    // control: a non-demo tenant may store a twilio row
+    const real = (await ownerQuery(`SELECT id FROM tenants WHERE NOT is_demo LIMIT 1`)).rows[0];
+    if (real) {
+      const r = (await ownerQuery(msgSql, [real.id, 'twilio'])).rows[0].id;
+      await ownerQuery(`DELETE FROM outbound_messages WHERE id = $1`, [r]);
+    }
+  });
+
+  it('send-time layer: a twilio message queued before the tenant became a demo is rewritten to simulated before any gate, inside or outside quiet hours', async () => {
+    const { TwilioSmsProvider } = await import('../src/modules/messaging/providers.js');
+    const { testJourneyDeps } = await import('./helpers.js');
+    const { sendMessage } = await import('../src/modules/messaging/send.js');
+    const sms: unknown[] = [];
+    class TS extends TwilioSmsProvider {
+      override async send(m: { to: string; body: string }) {
+        sms.push(m);
+        return { providerMessageId: 'SMreal' };
+      }
+    }
+    const base = testJourneyDeps();
+    const deps = testJourneyDeps({
+      env: {
+        ...base.env,
+        TWILIO_ACCOUNT_SID: 'AC',
+        TWILIO_AUTH_TOKEN: 't',
+        TWILIO_FROM_NUMBER: '+15005550006',
+        SIMULATED_MODE_FORCE: false,
+      },
+      twilio: new TS('AC', 't', '+1'),
+    });
+    const tid = seeded.demoTenantId;
+    const phone = '+13055550123';
+    // Simulate the only way such a row can exist: stored while the tenant was not a demo.
+    await ownerQuery(`UPDATE tenants SET is_demo = false WHERE id = $1`, [tid]);
+    const id = await (async () => {
+      try {
+        await ownerQuery(
+          `INSERT INTO consent_events (tenant_id, phone_e164, channel, action, source, occurred_at) VALUES ($1, $2, 'sms', 'granted', 'manual', $3)`,
+          [tid, phone, NOW],
+        );
+        return (
+          await ownerQuery(
+            `INSERT INTO outbound_messages (tenant_id, step, to_e164, body, provider) VALUES ($1, 'manual', $2, 'x', 'twilio') RETURNING id`,
+            [tid, phone],
+          )
+        ).rows[0].id as string;
+      } finally {
+        await ownerQuery(`UPDATE tenants SET is_demo = true WHERE id = $1`, [tid]);
+      }
+    })();
+    const row = async () =>
+      (await ownerQuery(`SELECT provider, status FROM outbound_messages WHERE id = $1`, [id]))
+        .rows[0];
+
+    // 1) 08:00Z = 03:00 in Miami: quiet hours defer it, but it is already simulated.
     await sendMessage(
       testDb(),
       deps,
-      { tenantId: seeded.demoTenantId, messageId: rows[0].id },
-      new Date('2026-12-02T15:00:00Z'),
+      { tenantId: tid, messageId: id },
+      new Date('2026-12-02T08:00:00Z'),
     );
+    expect(await row()).toEqual({ provider: 'simulated', status: 'queued' });
+    // 2) 20:00Z is inside 09:00-21:00 in every US zone: it goes out, simulated.
+    await sendMessage(
+      testDb(),
+      deps,
+      { tenantId: tid, messageId: id },
+      new Date('2026-12-02T20:00:00Z'),
+    );
+    expect(await row()).toEqual({ provider: 'simulated', status: 'delivered' });
     expect(sms).toEqual([]);
-    expect(calls).toEqual([]);
-    const live = (
-      await ownerQuery(
-        `SELECT provider, count(*)::int AS n FROM outbound_messages WHERE tenant_id = $1 AND created_at > $2 GROUP BY provider`,
-        [seeded.demoTenantId, NOW],
-      )
-    ).rows;
-    expect(live.every((r) => r.provider === 'simulated')).toBe(true);
-    expect(
-      (
-        await ownerQuery(
-          `SELECT count(*)::int AS n FROM calls WHERE tenant_id = $1 AND provider = 'twilio'`,
-          [seeded.demoTenantId],
-        )
-      ).rows[0].n,
-    ).toBe(0);
-    await ownerQuery(`UPDATE tenant_settings SET simulated_mode = true WHERE tenant_id = $1`, [
-      seeded.demoTenantId,
-    ]);
-  }, 120_000);
+  });
 
   it('the demo operator only ever sees demo merchants, never real tenants', async () => {
     const { register } = await import('./helpers.js');
@@ -453,4 +569,14 @@ describe('demo isolation guarantees', () => {
     expect(codes.slice(0, 3).every((c) => c !== 429)).toBe(true);
     expect(codes[3]).toBe(429);
   }, 60_000);
+});
+
+describe('closer queue realism', () => {
+  it('no closer task is left pending on a journey that already ended', async () => {
+    const n = (
+      await ownerQuery(`SELECT count(*)::int AS n FROM call_tasks t JOIN recovery_journeys j ON j.id = t.journey_id
+      WHERE t.status IN ('pending','in_progress') AND j.status NOT IN ('scheduled','active','holdout')`)
+    ).rows[0].n;
+    expect(n).toBe(0);
+  });
 });

@@ -2,7 +2,6 @@ name: CI
 
 on:
   push:
-    branches: [main]
   pull_request:
 
 concurrency:
@@ -12,39 +11,167 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  TURBO_TELEMETRY_DISABLED: 1
+
 jobs:
-  ci:
+  secrets:
+    name: gitleaks (full history)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Scan every commit for secrets
+        run: docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.21.2 git /repo --redact --no-banner -v
+
+  unit:
+    name: lint, typecheck, unit + integration tests, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:16-alpine
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: postgres
+        env: { POSTGRES_USER: postgres, POSTGRES_PASSWORD: postgres, POSTGRES_DB: postgres }
         ports: ['5433:5432']
         options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       TEST_DB_HOST: localhost:5433
-      TURBO_TELEMETRY_DISABLED: 1
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
+        with: { node-version-file: .nvmrc, cache: pnpm }
       - run: pnpm install --frozen-lockfile
-      - name: Lint
-        run: pnpm lint
-      - name: Typecheck
-        run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm typecheck
       - name: Test (api coverage threshold 80%)
         run: pnpm test
-      - name: Build
-        run: pnpm build
+      - run: pnpm build
+
+  # Shared stack for e2e + k6: Postgres, migrated + seeded, production builds.
+  e2e:
+    name: Playwright e2e (desktop + mobile, axe)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: { POSTGRES_USER: postgres, POSTGRES_PASSWORD: postgres, POSTGRES_DB: revenue_os }
+        ports: ['5433:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL_OWNER: postgres://postgres:postgres@localhost:5433/revenue_os
+      DATABASE_URL: postgres://app_user:ci_app_pw@localhost:5433/revenue_os
+      QUEUE_DATABASE_URL: postgres://queue_user:ci_queue_pw@localhost:5433/revenue_os
+      APP_DB_PASSWORD: ci_app_pw
+      QUEUE_DB_PASSWORD: ci_queue_pw
+      APP_URL: http://localhost:3000
+      WEBHOOK_BASE_URL: http://localhost:4000
+      API_URL: http://localhost:4000
+      CORS_ORIGINS: http://localhost:3000
+      LOG_LEVEL: warn
+      RATE_LIMIT_GLOBAL_PER_MIN: '1000000'
+      RATE_LIMIT_AUTH_PER_MIN: '100000'
+      DEMO_RESET_PER_10MIN: '100'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version-file: .nvmrc, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - name: Generate throwaway secrets (never stored in the repo)
+        run: |
+          echo "JWT_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          echo "ENCRYPTION_KEY=$(openssl rand -base64 32)" >> "$GITHUB_ENV"
+          echo "PII_PEPPER=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+      - run: pnpm build
+      - name: Database (roles, migrations, verified seed)
+        working-directory: apps/api
+        run: |
+          node dist/db/bootstrap.js
+          node dist/db/migrate.js
+          node dist/scripts/seed-demo.js --merchants 5 --checkouts 3000
+      - name: Start API + web
+        run: |
+          (cd apps/api && node dist/server.js > ../../api.log 2>&1 &)
+          (cd apps/web && pnpm start > ../../web.log 2>&1 &)
+          npx --yes wait-on@8 -t 60000 http://localhost:4000/health http://localhost:3000
+      - name: Install Chromium
+        working-directory: apps/web
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Playwright
+        working-directory: apps/web
+        run: pnpm e2e
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-report
+          path: |
+            apps/web/playwright-report
+            apps/web/test-results
+            api.log
+            web.log
+
+  load:
+    name: k6 (wallet race + ingestion + dashboard)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: { POSTGRES_USER: postgres, POSTGRES_PASSWORD: postgres, POSTGRES_DB: revenue_os }
+        ports: ['5433:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL_OWNER: postgres://postgres:postgres@localhost:5433/revenue_os
+      DATABASE_URL: postgres://app_user:ci_app_pw@localhost:5433/revenue_os
+      QUEUE_DATABASE_URL: postgres://queue_user:ci_queue_pw@localhost:5433/revenue_os
+      APP_DB_PASSWORD: ci_app_pw
+      QUEUE_DB_PASSWORD: ci_queue_pw
+      APP_URL: http://localhost:3000
+      WEBHOOK_BASE_URL: http://localhost:4000
+      API_URL: http://localhost:4000
+      CORS_ORIGINS: http://localhost:3000
+      LOG_LEVEL: warn
+      RATE_LIMIT_GLOBAL_PER_MIN: '1000000'
+      RATE_LIMIT_AUTH_PER_MIN: '100000'
+      DEMO_RESET_PER_10MIN: '100'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version-file: .nvmrc, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @revenue-os/shared build && pnpm --filter @revenue-os/api build
+      - name: Generate throwaway secrets (never stored in the repo)
+        run: |
+          echo "JWT_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          echo "ENCRYPTION_KEY=$(openssl rand -base64 32)" >> "$GITHUB_ENV"
+          echo "PII_PEPPER=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+      - name: Database + fixture
+        working-directory: apps/api
+        run: |
+          node dist/db/bootstrap.js
+          node dist/db/migrate.js
+          node dist/scripts/seed-demo.js --merchants 5 --checkouts 3000
+          (node dist/server.js > ../../api.log 2>&1 &)
+          npx --yes wait-on@8 -t 60000 http://localhost:4000/health
+          node dist/scripts/k6-fixture.js | tail -1 > ../../k6/fixture.json
+      - name: Wallet race (concurrent top-ups + duplicated partial refunds)
+        run: docker run --rm --network host -v "$PWD/k6:/k6" -w /k6 grafana/k6:0.54.0 run --quiet wallet-race.js
+      - name: Ingestion burst (200 req/s, 30 s, 20% duplicates)
+        run: docker run --rm --network host -v "$PWD/k6:/k6" -w /k6 -e RATE=200 -e DURATION=30s grafana/k6:0.54.0 run --quiet webhooks.js
+      - name: Worker drain + wallet invariants
+        working-directory: apps/api
+        run: |
+          TID=$(node -e "console.log(require('../../k6/fixture.json').tenantId)")
+          node dist/scripts/k6-drain.js "$TID"
+          node dist/scripts/k6-verify.js "$TID"
+      - name: Dashboard read mix (30 VUs, 30 s)
+        run: docker run --rm --network host -v "$PWD/k6:/k6" -w /k6 -e VUS=30 -e DURATION=30s grafana/k6:0.54.0 run --quiet dashboard.js
+      - if: failure()
+        run: tail -200 api.log

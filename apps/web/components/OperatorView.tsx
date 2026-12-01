@@ -60,8 +60,8 @@ export function OperatorView() {
         method: 'POST',
         body: JSON.stringify({ reason: reason.trim() }),
       });
+      if (data) await load(); // reload first: load() clears the status line
       setMsg('Demo store reset to its seeded state.');
-      if (data) await load();
     } catch (err) {
       setMsg(err instanceof ApiError ? err.message : 'Reset failed');
     }

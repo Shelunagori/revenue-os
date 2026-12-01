@@ -4,6 +4,31 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { CallDetailResponse, CallsResponse, VoiceTurnResponse } from '@revenue-os/shared';
 import { api, ApiError } from '../lib/api';
 
+const OUTCOME: Record<string, string> = {
+  link_sent: 'Talked, sent the cart link',
+  discount_sent: 'Talked, sent a discount code',
+  handoff: 'Asked for a person',
+  not_interested: 'Not interested',
+  opted_out: 'Asked us to stop calling',
+  voicemail_hangup: 'Voicemail, we hung up',
+  will_complete: 'Will complete the order',
+  no_decision: 'Talked, no decision',
+  error: 'Call failed',
+};
+const STATUS: Record<string, string> = {
+  dialing: 'Dialing',
+  ringing: 'Ringing',
+  in_progress: 'On the call',
+  completed: 'Talked',
+  no_answer: 'No answer',
+  busy: 'Busy',
+  failed: 'Call failed',
+  voicemail: 'Voicemail, we hung up',
+  cancelled: 'Cancelled',
+};
+export const callLabel = (c: { status: string; outcome: string | null }) =>
+  (c.outcome && OUTCOME[c.outcome]) || STATUS[c.status] || c.status;
+
 /** Calls list + transcript. For simulated calls, the reviewer plays the customer. */
 export function CallsPanel() {
   const [calls, setCalls] = useState<CallsResponse['calls']>([]);
@@ -59,8 +84,8 @@ export function CallsPanel() {
               >
                 <span>{x.phoneMasked}</span>
                 <span className="text-sage">
-                  {x.mode === 'ai' ? 'AI' : 'closer'} · {x.status}
-                  {x.outcome ? ` · ${x.outcome}` : ''}
+                  {x.mode === 'ai' ? '' : 'Closer: '}
+                  {callLabel(x)}
                 </span>
               </button>
             </li>
@@ -86,7 +111,13 @@ export function CallsPanel() {
                         : 'italic text-sage'
                   }
                 >
-                  <span className="mr-2 text-xs uppercase text-sage">{t.speaker}</span>
+                  <span className="mr-2 text-xs text-sage">
+                    {t.speaker === 'agent'
+                      ? 'Assistant'
+                      : t.speaker === 'customer'
+                        ? 'Shopper'
+                        : 'Note'}
+                  </span>
                   {t.text}
                 </li>
               ))}

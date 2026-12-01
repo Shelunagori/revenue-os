@@ -5,11 +5,62 @@ import type { JourneyDetailResponse, JourneyEvent, JourneysResponse } from '@rev
 import { api, ApiError } from '../lib/api';
 import { streamJourneyEvents } from '../lib/stream';
 
+const STATUS_LABEL: Record<string, string> = {
+  scheduled: 'Waiting',
+  active: 'Working on it',
+  holdout: 'Holdout',
+  recovered: 'Recovered',
+  expired: 'Ended, no order',
+  opted_out: 'Opted out',
+  cancelled: 'Bought first',
+};
+const STEP_LABEL: Record<string, string> = {
+  start: 'First text',
+  sms1: 'First text',
+  voice: 'Call',
+  sms2: 'Code text',
+  expire: 'Ends',
+};
+const EVENT_LABEL: Record<string, string> = {
+  created: 'Cart abandoned',
+  started: 'Journey started',
+  holdout: 'Holdout: we stay quiet',
+  sms_queued: 'Text queued',
+  sms_sent: 'Text sent',
+  sms_failed: 'Text failed',
+  sms_cancelled: 'Text cancelled',
+  sms_deferred_quiet_hours: 'Text waits for 9 am',
+  deferred_quiet_hours: 'Waiting for 9 am their time',
+  step_skipped: 'Step skipped',
+  call_routed: 'Call planned',
+  call_dialing: 'Calling',
+  call_answered: 'Call answered',
+  call_outcome: 'Call ended',
+  call_ended: 'Call ended',
+  call_voicemail_hangup: 'Voicemail, hung up',
+  call_deferred_gap: 'Call waits 30 min after a text',
+  call_deferred_quiet_hours: 'Call waits for 9 am',
+  call_cancelled: 'Call cancelled',
+  discount_issued: 'Code issued',
+  reply_received: 'Shopper replied',
+  opted_out: 'Shopper opted out',
+  human_requested: 'Asked for a person',
+  human_claimed: 'Closer took it',
+  human_outcome: 'Closer logged the call',
+  recovered: 'Bought',
+  expired: 'Ended',
+  cancelled: 'Bought before we started',
+  credit_evaluated: 'Billing checked',
+  paused_wallet_empty: 'Paused: wallet empty',
+  fast_forwarded: 'Skipped ahead (demo)',
+  checkout_merged: 'Another cart merged in',
+};
+
 const STATUS: Record<string, string> = {
   scheduled: 'bg-mist text-slate-700',
   active: 'bg-moss-soft text-pine',
   holdout: 'bg-amber-50 text-amber-700',
-  recovered: 'bg-moss-soft text-moss',
+  recovered: 'bg-moss-soft text-pine',
   expired: 'bg-mist text-sage',
   opted_out: 'bg-amber-soft text-alert',
   cancelled: 'bg-mist text-sage',
@@ -111,17 +162,17 @@ export function JourneysPanel() {
                 className={`cursor-pointer border-t border-line ${selected === j.id ? 'bg-moss-soft' : ''}`}
                 onClick={() => open(j.id)}
               >
-                <td className="py-1 font-mono">{j.checkout.externalId}</td>
+                <td className="py-1">{j.checkout.externalId}</td>
                 <td>{j.checkout.phoneMasked ?? '—'}</td>
                 <td>{money(j.checkout.totalMinor, j.checkout.currency)}</td>
                 <td>
                   <span className={`rounded px-1.5 py-0.5 text-xs ${STATUS[j.status] ?? ''}`}>
-                    {j.isHoldout ? 'holdout' : j.status}
+                    {j.isHoldout ? STATUS_LABEL.holdout : (STATUS_LABEL[j.status] ?? j.status)}
                   </span>
                 </td>
                 <td className="text-sage">
                   {j.nextStep
-                    ? `${j.nextStep} ${j.nextStepAt ? new Date(j.nextStepAt).toLocaleString() : ''}`
+                    ? `${STEP_LABEL[j.nextStep] ?? j.nextStep}, ${j.nextStepAt ? new Date(j.nextStepAt).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }) : ''}`
                     : '—'}
                 </td>
               </tr>
@@ -136,7 +187,7 @@ export function JourneysPanel() {
         <ol className="mt-3 space-y-1 text-sm">
           {events.map((e) => (
             <li key={e.id} className="flex justify-between gap-2">
-              <span className="font-mono">{e.type}</span>
+              <span>{EVENT_LABEL[e.type] ?? e.type}</span>
               <span className="text-sage">{new Date(e.createdAt).toLocaleTimeString()}</span>
             </li>
           ))}
@@ -147,7 +198,7 @@ export function JourneysPanel() {
           </button>
         )}
         <form onSubmit={simulateReply} className="mt-4 space-y-2 border-t border-line pt-4">
-          <p className="text-xs font-medium uppercase text-sage">Simulator</p>
+          <p className="text-sm font-medium text-pine">Reply as the shopper (demo)</p>
           <label className="block text-sm">
             Customer phone
             <input

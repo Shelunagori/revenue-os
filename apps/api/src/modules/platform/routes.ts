@@ -148,7 +148,10 @@ export async function operatorRoutes(
   // Resetting re-seeds a whole store: cheap to abuse, so tightly limited.
   app.post(
     '/demo/reset',
-    { ...admin, config: { rateLimit: { max: 3, timeWindow: '10 minutes' } } },
+    {
+      ...admin,
+      config: { rateLimit: { max: env.DEMO_RESET_PER_10MIN, timeWindow: '10 minutes' } },
+    },
     async (req) => {
       const { reason } = parse(zod.object({ reason: Reason }).strict(), req.body ?? {});
       try {

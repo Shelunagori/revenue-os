@@ -153,6 +153,9 @@ describe('operator view', () => {
     fireEvent.change(screen.getByLabelText(/why are you looking/i), {
       target: { value: 'demo cleanup' },
     });
+    // with the merchant list already loaded (the reload must not wipe the confirmation)
+    fireEvent.click(screen.getByRole('button', { name: 'Show merchants' }));
+    expect((await screen.findAllByText('$25,000')).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole('button', { name: 'Reset demo store' }));
     await waitFor(() =>
       expect(

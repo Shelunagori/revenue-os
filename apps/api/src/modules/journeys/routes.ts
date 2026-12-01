@@ -297,7 +297,7 @@ export async function journeyRoutes(
         channel: body.channel,
         action: body.action,
         source: 'manual',
-        occurredAt: new Date(),
+        occurredAt: clock(),
         evidence: { note: body.note, recorded_by: req.auth!.userId },
       });
       await audit(tx, {

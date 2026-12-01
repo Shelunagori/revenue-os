@@ -42,11 +42,13 @@ export async function twilioVoiceRoutes(
     queue,
     deps,
     verified,
+    clock = () => new Date(),
   }: {
     db: Db;
     queue: Queue;
     deps: JourneyDeps;
     verified: (req: FastifyRequest) => Record<string, string>;
+    clock?: () => Date;
   },
 ) {
   const noLimit = { config: { rateLimit: false } } as const;
@@ -73,7 +75,7 @@ export async function twilioVoiceRoutes(
         : p.AnsweredBy === 'unknown'
           ? 'unknown'
           : 'human';
-    return send(reply, await onAnswered(db, deps, { callId, answeredBy: by }), callId);
+    return send(reply, await onAnswered(db, deps, { callId, answeredBy: by }, clock()), callId);
   });
 
   app.post('/voice/turn', noLimit, async (req, reply) => {
@@ -81,14 +83,14 @@ export async function twilioVoiceRoutes(
     const callId = callIdOf(req);
     return send(
       reply,
-      await onSpeech(db, queue, deps, { callId, text: p.SpeechResult ?? '' }),
+      await onSpeech(db, queue, deps, { callId, text: p.SpeechResult ?? '' }, clock()),
       callId,
     );
   });
 
   app.post('/voice/status', noLimit, async (req, reply) => {
     const p = verified(req);
-    await onCallStatus(db, { callId: callIdOf(req), status: p.CallStatus ?? '' });
+    await onCallStatus(db, { callId: callIdOf(req), status: p.CallStatus ?? '' }, clock());
     return reply.code(204).send();
   });
 

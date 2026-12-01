@@ -10,7 +10,7 @@ import type {
 import { api, ApiError } from '../lib/api';
 
 const STATUS_STYLE: Record<string, string> = {
-  processed: 'bg-moss-soft text-moss',
+  processed: 'bg-moss-soft text-pine',
   pending: 'bg-amber-50 text-amber-700',
   ignored: 'bg-mist text-sage',
   failed: 'bg-amber-soft text-alert',
@@ -120,7 +120,7 @@ export function IntegrationsPanel({
         <h2 className="section-title">Generic webhook keys</h2>
         <ul className="mt-3 space-y-1 text-sm">
           {data?.webhookKeys.map((k) => (
-            <li key={k.keyId} className="flex justify-between font-mono">
+            <li key={k.keyId} className="flex justify-between">
               <span>{k.keyId}</span>
               <span className="text-sage">{k.revokedAt ? 'revoked' : 'active'}</span>
             </li>
@@ -156,7 +156,7 @@ export function IntegrationsPanel({
               <tr key={e.id} className="border-t border-line" title={e.lastError ?? undefined}>
                 <td className="py-1">{new Date(e.receivedAt).toLocaleString()}</td>
                 <td>{e.source}</td>
-                <td className="font-mono">{e.topic}</td>
+                <td className="">{e.topic}</td>
                 <td>
                   <span className={`rounded px-1.5 py-0.5 text-xs ${STATUS_STYLE[e.status] ?? ''}`}>
                     {e.status}

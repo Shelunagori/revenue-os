@@ -83,7 +83,7 @@ describe('JourneysPanel', () => {
     route();
     render(<JourneysPanel />);
     fireEvent.click(await screen.findByText('chk_1'));
-    expect(await screen.findByText('sms_sent')).toBeTruthy();
+    expect(await screen.findByText('Text sent')).toBeTruthy();
     expect(screen.getByText('+49*******678')).toBeTruthy();
   });
 
@@ -99,9 +99,9 @@ describe('JourneysPanel', () => {
     });
     render(<JourneysPanel />);
     fireEvent.click(await screen.findByText('chk_1'));
-    await screen.findByText('sms_sent');
+    await screen.findByText('Text sent');
     // the stream reconnects (2 s back-off) and now delivers the new event
-    expect(await screen.findByText('call_routed', {}, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByText('Call planned', {}, { timeout: 5000 })).toBeTruthy();
   }, 10_000);
 
   it('simulator: sends a customer reply and fast-forwards the journey', async () => {
@@ -112,7 +112,7 @@ describe('JourneysPanel', () => {
     });
     render(<JourneysPanel />);
     fireEvent.click(await screen.findByText('chk_1'));
-    await screen.findByText('sms_sent');
+    await screen.findByText('Text sent');
     fireEvent.change(screen.getByLabelText(/customer phone/i), {
       target: { value: '+4915112345678' },
     });

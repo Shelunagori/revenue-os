@@ -52,7 +52,8 @@ beforeAll(async () => {
       TWILIO_ACCOUNT_SID: 'ACtest',
       TWILIO_FROM_NUMBER: '+15005550006',
     },
-    { queue },
+    // Frozen clock for the webhooks: right after the journey steps below (13:00 in Berlin).
+    { queue, clock: () => new Date('2026-12-01T12:00:00Z') },
   );
 });
 afterAll(async () => {

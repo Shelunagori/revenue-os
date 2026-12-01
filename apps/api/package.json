@@ -13,6 +13,9 @@
     "db:bootstrap": "tsx --env-file-if-exists=.env src/db/bootstrap.ts",
     "db:migrate": "tsx --env-file-if-exists=.env src/db/migrate.ts",
     "db:seed": "tsx --env-file-if-exists=.env src/scripts/seed-demo.ts",
+    "k6:fixture": "tsx --env-file-if-exists=.env src/scripts/k6-fixture.ts",
+    "k6:drain": "tsx --env-file-if-exists=.env src/scripts/k6-drain.ts",
+    "k6:verify": "tsx --env-file-if-exists=.env src/scripts/k6-verify.ts",
     "platform-admin:create": "tsx --env-file-if-exists=.env src/scripts/create-platform-admin.ts"
   },
   "dependencies": {

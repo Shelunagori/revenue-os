@@ -1050,6 +1050,18 @@ export function simulateMerchant(m: MerchantSpec, o: SeedOptions, linkBase: stri
       void ended;
     }
     rows.journeys.push(journey);
+    // Same as the live engine's stopContact(): an ended journey leaves nothing waiting.
+    if (!['scheduled', 'active', 'holdout'].includes(String(journey.status))) {
+      for (const t of rows.tasks) {
+        if (t.journey_id === journeyId && t.status === 'pending') {
+          Object.assign(t, {
+            status: 'cancelled',
+            outcome: 'journey_ended',
+            completed_at: journey.ended_at ?? now,
+          });
+        }
+      }
+    }
 
     // The order (if any) and its credit.
     if (purchaseAt && (journey.status === 'recovered' || journey.status === 'cancelled')) {
@@ -1652,6 +1664,13 @@ export async function verifySeed(
         tx,
       );
       if (noEvidence.rows[0]!.n) f(`${noEvidence.rows[0]!.n} credits without evidence`);
+      // the live engine cancels pending calls when a journey ends; nothing may wait on a closed journey
+      const orphan = await sql<{ n: number }>`
+        SELECT count(*)::int AS n FROM call_tasks t JOIN recovery_journeys j ON j.id = t.journey_id
+        WHERE t.status IN ('pending', 'in_progress') AND j.status NOT IN ('scheduled', 'active', 'holdout')`.execute(
+        tx,
+      );
+      if (orphan.rows[0]!.n) f(`${orphan.rows[0]!.n} pending call tasks on ended journeys`);
     });
   }
   return {

@@ -18,6 +18,21 @@ const money = (minor: number | null, currency: string | null) =>
     ? '—'
     : new Intl.NumberFormat('en', { style: 'currency', currency }).format(minor / 100);
 
+const REASON: Record<string, string> = {
+  cart_above_threshold: 'Big cart',
+  ai_handoff: 'Asked the AI for a person',
+  customer_request: 'Asked for a person',
+};
+
+/** Hours until the shopper's 9 am-9 pm window closes (or opens), from their own time zone. */
+function windowText(notBefore: string, notAfter: string, now = Date.now()) {
+  const h = (ms: number) => Math.max(1, Math.round(ms / 3_600_000));
+  if (now < Date.parse(notBefore))
+    return `call window opens in ${h(Date.parse(notBefore) - now)} h`;
+  if (now < Date.parse(notAfter)) return `call window closes in ${h(Date.parse(notAfter) - now)} h`;
+  return 'call window closed for today';
+}
+
 export function HumanQueuePanel() {
   const [tasks, setTasks] = useState<HumanQueueResponse['tasks']>([]);
   const [bridge, setBridge] = useState(false);
@@ -86,11 +101,9 @@ export function HumanQueuePanel() {
         {tasks.map((t) => (
           <li key={t.id} className="flex items-center justify-between gap-2">
             <span>
-              {t.phoneMasked} · {money(t.totalMinor, t.currency)} · {t.reason}
-              <span className="ml-2 text-sage">
-                {new Date(t.notBefore).toLocaleTimeString()}–
-                {new Date(t.notAfter).toLocaleTimeString()}
-              </span>
+              <span className="font-medium">{REASON[t.reason] ?? 'Call back'}</span>,{' '}
+              {money(t.totalMinor, t.currency)} cart, {t.phoneMasked}
+              <span className="ml-2 text-sage">{windowText(t.notBefore, t.notAfter)}</span>
             </span>
             {t.status === 'pending' && (
               <button onClick={() => claim(t.id)} className="btn-quiet">
@@ -105,7 +118,7 @@ export function HumanQueuePanel() {
       {claimed && (
         <form onSubmit={save} className="mt-4 space-y-2 border-t border-line pt-4 text-sm">
           <p>
-            Call <span className="font-mono font-semibold">{claimed.phone}</span> · cart{' '}
+            Call <span className="font-semibold">{claimed.phone}</span>, cart{' '}
             {money(claimed.cart.totalMinor, claimed.cart.currency)}
           </p>
           {bridge && (
