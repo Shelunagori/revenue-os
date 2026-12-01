@@ -352,6 +352,17 @@ describe('POST /auth/logout', () => {
 });
 
 describe('rate limiting', () => {
+  it('refresh has its own, higher budget than login (a dashboard refreshes often)', async () => {
+    const limited = await makeApp({ RATE_LIMIT_AUTH_PER_MIN: '2' });
+    const codes: number[] = [];
+    for (let i = 0; i < 5; i++)
+      codes.push(
+        (await limited.inject({ method: 'POST', url: '/api/v1/auth/refresh' })).statusCode,
+      );
+    await limited.close();
+    expect(codes).toEqual([401, 401, 401, 401, 401]); // 5 > 2 login budget, still not 429
+  });
+
   it('returns 429 after the auth limit is exceeded', async () => {
     const limited = await makeApp({ RATE_LIMIT_AUTH_PER_MIN: '3' });
     const hit = () =>

@@ -103,29 +103,33 @@ export async function journeyRoutes(
     withContext(db, ctx(req), (tx) => getSettings(tx, req.auth!.tenantId!)),
   );
 
-  app.put('/settings/journey', manage, async (req) => {
-    const update = parse(JourneySettingsUpdate, req.body);
-    return withContext(db, ctx(req), async (tx) => {
-      const merged = JourneySettings.parse({
-        ...(await getSettings(tx, req.auth!.tenantId!)),
-        ...update,
+  app.put(
+    '/settings/journey',
+    { preHandler: [app.requireRole('owner', 'admin'), app.denyDemo] },
+    async (req) => {
+      const update = parse(JourneySettingsUpdate, req.body);
+      return withContext(db, ctx(req), async (tx) => {
+        const merged = JourneySettings.parse({
+          ...(await getSettings(tx, req.auth!.tenantId!)),
+          ...update,
+        });
+        if (!isOrderedSettings(merged))
+          throw new AppError('VALIDATION_ERROR', 'delays must increase: sms1 < voice < sms2 < ttl');
+        await saveSettings(tx, req.auth!.tenantId!, merged);
+        await audit(tx, {
+          tenantId: req.auth!.tenantId,
+          actorUserId: req.auth!.userId,
+          action: 'settings.journey_updated',
+          meta: update,
+          ...meta(req),
+        });
+        return merged;
       });
-      if (!isOrderedSettings(merged))
-        throw new AppError('VALIDATION_ERROR', 'delays must increase: sms1 < voice < sms2 < ttl');
-      await saveSettings(tx, req.auth!.tenantId!, merged);
-      await audit(tx, {
-        tenantId: req.auth!.tenantId,
-        actorUserId: req.auth!.userId,
-        action: 'settings.journey_updated',
-        meta: update,
-        ...meta(req),
-      });
-      return merged;
-    });
-  });
+    },
+  );
 
   /* ------------------------ merchant voice attestation ----------------------- */
-  const owner = { preHandler: app.requireRole('owner') };
+  const owner = { preHandler: [app.requireRole('owner'), app.denyDemo] };
   app.get('/settings/voice-attestation', read, async (req): Promise<VoiceAttestationState> =>
     withContext(db, ctx(req), async (tx) => {
       const a = await activeAttestation(tx);
@@ -187,7 +191,7 @@ export async function journeyRoutes(
     const q = parse(
       z
         .object({
-          after: z.coerce.number().int().min(0).default(0),
+          after: z.coerce.number().int().min(0).optional(),
           once: z.enum(['1']).optional(),
         })
         .strict(),
@@ -200,7 +204,19 @@ export async function journeyRoutes(
       connection: 'keep-alive',
       'x-accel-buffering': 'no',
     });
-    let cursor = q.after;
+    // No cursor = start at "now": a fresh viewer gets new events, not the whole history.
+    let cursor =
+      q.after ??
+      Number(
+        (
+          await withContext(db, ctx(req), (tx) =>
+            tx
+              .selectFrom('journey_events')
+              .select((eb) => eb.fn.max('id').as('m'))
+              .executeTakeFirst(),
+          )
+        )?.m ?? 0,
+      );
     let open = true;
     req.raw.on('close', () => {
       open = false;

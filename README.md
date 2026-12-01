@@ -1,6 +1,6 @@
 # Revenue OS
 
-The platform layer for cart recovery at 1,000+ merchants: checkout ingestion, consent-aware SMS → AI voice → human orchestration, compliance (consent, STOP, quiet hours), and a double-entry prepaid wallet. It is a portfolio POC, built in phases. **Phases 1–5 (foundation, ingestion, orchestration + compliance, AI voice + human closers, wallet + attribution) are done.**
+The platform layer for cart recovery at 1,000+ merchants: checkout ingestion, consent-aware SMS → AI voice → human orchestration, compliance (consent, STOP, quiet hours), and a double-entry prepaid wallet. It is a portfolio POC, built in phases. **Phases 1–6 are done** (foundation, ingestion, orchestration + compliance, AI voice + human closers, wallet + attribution, dashboard + demo).
 
 - Architecture: [docs/architecture.md](docs/architecture.md)
 - Decisions: [docs/adr/](docs/adr/) · [docs/decisions-log.md](docs/decisions-log.md) · [docs/pending.md](docs/pending.md)

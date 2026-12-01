@@ -46,7 +46,7 @@ export function AuthForm({
 
   return (
     <main className="mx-auto flex min-h-screen max-w-sm flex-col justify-center px-4">
-      <h1 className="mb-6 text-2xl font-bold">{title}</h1>
+      <h1 className="mb-6 font-display text-3xl font-semibold text-pine">{title}</h1>
       <form
         onSubmit={handle}
         className="flex flex-col gap-4 rounded-xl bg-white p-6 shadow-sm ring-1 ring-slate-200"
@@ -60,23 +60,20 @@ export function AuthForm({
               autoComplete={f.autoComplete}
               defaultValue={f.defaultValue}
               required
-              className="rounded-lg border border-slate-300 px-3 py-2 font-normal focus:outline-2 focus:outline-indigo-600"
+              className="rounded-lg border border-line px-3 py-2 font-normal focus:outline-2 focus:outline-amber"
             />
           </label>
         ))}
         {error && (
-          <p role="alert" className="text-sm text-red-600">
+          <p role="alert" className="text-sm text-alert">
             {error}
           </p>
         )}
-        <button
-          disabled={pending}
-          className="rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
-        >
+        <button disabled={pending} className="btn-primary">
           {pending ? 'Please wait…' : submitLabel}
         </button>
       </form>
-      {footer && <div className="mt-4 text-sm text-slate-600">{footer}</div>}
+      {footer && <div className="mt-4 text-sm text-sage">{footer}</div>}
     </main>
   );
 }

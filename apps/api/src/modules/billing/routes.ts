@@ -14,7 +14,7 @@ import { audit } from '../../lib/audit.js';
 import { decrypt } from '../../lib/crypto.js';
 import { AppError, parse } from '../../lib/errors.js';
 import type { JourneyDeps } from '../journeys/deps.js';
-import { getSettings } from '../journeys/settings.js';
+import { getSettings, useSimulated } from '../journeys/settings.js';
 import { isPreviewBot } from './links.js';
 import { ensureAccounts, walletState } from './ledger.js';
 import { incrementality } from './report.js';
@@ -126,27 +126,31 @@ export async function billingRoutes(
     }),
   );
 
-  app.put('/settings/billing', owner, async (req) => {
-    const { feePercent } = parse(BillingSettingsBody, req.body);
-    const bps = Math.round(feePercent * 100);
-    return withContext(db, ctx(req), async (tx) => {
-      await tx
-        .insertInto('tenant_settings')
-        .values({ tenant_id: req.auth!.tenantId!, fee_bps: bps })
-        .onConflict((oc) =>
-          oc.column('tenant_id').doUpdateSet({ fee_bps: bps, updated_at: new Date() }),
-        )
-        .execute();
-      await audit(tx, {
-        tenantId: req.auth!.tenantId,
-        actorUserId: req.auth!.userId,
-        action: 'settings.billing_updated',
-        meta: { fee_bps: bps },
-        ...meta(req),
+  app.put(
+    '/settings/billing',
+    { preHandler: [app.requireRole('owner'), app.denyDemo] },
+    async (req) => {
+      const { feePercent } = parse(BillingSettingsBody, req.body);
+      const bps = Math.round(feePercent * 100);
+      return withContext(db, ctx(req), async (tx) => {
+        await tx
+          .insertInto('tenant_settings')
+          .values({ tenant_id: req.auth!.tenantId!, fee_bps: bps })
+          .onConflict((oc) =>
+            oc.column('tenant_id').doUpdateSet({ fee_bps: bps, updated_at: new Date() }),
+          )
+          .execute();
+        await audit(tx, {
+          tenantId: req.auth!.tenantId,
+          actorUserId: req.auth!.userId,
+          action: 'settings.billing_updated',
+          meta: { fee_bps: bps },
+          ...meta(req),
+        });
+        return { feePercent: bps / 100 };
       });
-      return { feePercent: bps / 100 };
-    });
-  });
+    },
+  );
 
   /* ------------------------------- top-ups --------------------------------- */
   app.post('/billing/topups', owner, async (req, reply) => {
@@ -161,7 +165,9 @@ export async function billingRoutes(
         .where('uninstalled_at', 'is', null)
         .where('access_token_enc', 'is not', null)
         .executeTakeFirst();
-      const viaShopify = !!shop && !settings.simulatedMode && !deps.env.SIMULATED_MODE_FORCE;
+      // demo stores never create real Shopify charges
+      const viaShopify =
+        !!shop && !(await useSimulated(tx, req.auth!.tenantId!, settings, deps.env, shop));
       if (viaShopify && body.simulated)
         throw new AppError('VALIDATION_ERROR', 'Shopify merchants top up on their Shopify bill');
       const t = await tx

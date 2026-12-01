@@ -58,7 +58,7 @@ export async function resetDb(): Promise<void> {
   const c = ownerClient();
   await c.connect();
   await c.query(
-    'TRUNCATE topups, refunds, credits, link_clicks, tracked_links, journal_postings, journal_entries, ledger_accounts, suppression_list, consent_attestations, discount_codes, call_tasks, inbound_messages, outbound_messages, journey_events, recovery_journeys, consent_events, tenant_settings, privacy_requests, orders, checkouts, customers, webhook_events, webhook_keys, shopify_oauth_states, shopify_shops, audit_log, refresh_tokens, users, tenants RESTART IDENTITY CASCADE',
+    'TRUNCATE fx_rates, topups, refunds, credits, link_clicks, tracked_links, journal_postings, journal_entries, ledger_accounts, suppression_list, consent_attestations, discount_codes, call_tasks, inbound_messages, outbound_messages, journey_events, recovery_journeys, consent_events, tenant_settings, privacy_requests, orders, checkouts, customers, webhook_events, webhook_keys, shopify_oauth_states, shopify_shops, audit_log, refresh_tokens, users, tenants RESTART IDENTITY CASCADE',
   );
   await c.end();
 }

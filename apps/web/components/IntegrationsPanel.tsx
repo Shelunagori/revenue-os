@@ -10,16 +10,18 @@ import type {
 import { api, ApiError } from '../lib/api';
 
 const STATUS_STYLE: Record<string, string> = {
-  processed: 'bg-emerald-50 text-emerald-700',
+  processed: 'bg-moss-soft text-moss',
   pending: 'bg-amber-50 text-amber-700',
-  ignored: 'bg-slate-100 text-slate-600',
-  failed: 'bg-red-50 text-red-700',
+  ignored: 'bg-mist text-sage',
+  failed: 'bg-amber-soft text-alert',
 };
 
 export function IntegrationsPanel({
   navigate = (url: string) => window.location.assign(url),
+  isDemo = false,
 }: {
   navigate?: (url: string) => void;
+  isDemo?: boolean;
 }) {
   const [data, setData] = useState<IntegrationsResponse | null>(null);
   const [events, setEvents] = useState<WebhookEventsResponse['events']>([]);
@@ -33,7 +35,7 @@ export function IntegrationsPanel({
       api<WebhookEventsResponse>('/ingestion/events?limit=20'),
     ]);
     setData(i);
-    setEvents(e.events);
+    setEvents(e.events ?? []);
   }, []);
 
   useEffect(() => {
@@ -54,6 +56,16 @@ export function IntegrationsPanel({
     }
   }
 
+  async function replay(id: string) {
+    setError(null);
+    try {
+      await api(`/ingestion/events/${id}/replay`, { method: 'POST', body: '{}' });
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not replay');
+    }
+  }
+
   async function createKey() {
     setError(null);
     try {
@@ -71,13 +83,13 @@ export function IntegrationsPanel({
 
   return (
     <section className="mt-10 grid gap-6 lg:grid-cols-2">
-      <div className="rounded-xl bg-white p-5 shadow-sm ring-1 ring-slate-200">
-        <h2 className="font-semibold">Shopify</h2>
+      <div>
+        <h2 className="section-title">Shopify</h2>
         <ul className="mt-3 space-y-1 text-sm">
           {data?.shopify.map((s) => (
             <li key={s.shopDomain} className="flex justify-between">
               <span>{s.shopDomain}</span>
-              <span className="text-slate-500">
+              <span className="text-sage">
                 {s.uninstalledAt
                   ? 'uninstalled'
                   : s.webhooksRegistered
@@ -96,21 +108,21 @@ export function IntegrationsPanel({
             value={shop}
             onChange={(e) => setShop(e.target.value)}
             placeholder="your-store.myshopify.com"
-            className="flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
+            className="flex-1 rounded-lg border border-line px-3 py-1.5 text-sm"
           />
-          <button className="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-500">
+          <button className="btn-primary" disabled={isDemo}>
             Connect Shopify
           </button>
         </form>
       </div>
 
-      <div className="rounded-xl bg-white p-5 shadow-sm ring-1 ring-slate-200">
-        <h2 className="font-semibold">Generic webhook keys</h2>
+      <div>
+        <h2 className="section-title">Generic webhook keys</h2>
         <ul className="mt-3 space-y-1 text-sm">
           {data?.webhookKeys.map((k) => (
             <li key={k.keyId} className="flex justify-between font-mono">
               <span>{k.keyId}</span>
-              <span className="text-slate-500">{k.revokedAt ? 'revoked' : 'active'}</span>
+              <span className="text-sage">{k.revokedAt ? 'revoked' : 'active'}</span>
             </li>
           ))}
         </ul>
@@ -122,18 +134,15 @@ export function IntegrationsPanel({
             <code className="mt-1 block break-all">{newKey.secret}</code>
           </div>
         )}
-        <button
-          onClick={createKey}
-          className="mt-4 rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-medium hover:bg-slate-50"
-        >
+        <button onClick={createKey} className="mt-4 btn-quiet">
           Create webhook key
         </button>
       </div>
 
-      <div className="rounded-xl bg-white p-5 shadow-sm ring-1 ring-slate-200 lg:col-span-2">
-        <h2 className="font-semibold">Recent webhook events</h2>
+      <div className="lg:col-span-2">
+        <h2 className="section-title">Recent webhook events</h2>
         <table className="mt-3 w-full text-left text-sm">
-          <thead className="text-slate-500">
+          <thead className="text-sage">
             <tr>
               <th className="py-1">Received</th>
               <th>Source</th>
@@ -144,7 +153,7 @@ export function IntegrationsPanel({
           </thead>
           <tbody>
             {events.map((e) => (
-              <tr key={e.id} className="border-t border-slate-100" title={e.lastError ?? undefined}>
+              <tr key={e.id} className="border-t border-line" title={e.lastError ?? undefined}>
                 <td className="py-1">{new Date(e.receivedAt).toLocaleString()}</td>
                 <td>{e.source}</td>
                 <td className="font-mono">{e.topic}</td>
@@ -154,6 +163,13 @@ export function IntegrationsPanel({
                   </span>
                 </td>
                 <td>{e.attempts}</td>
+                <td>
+                  {e.status === 'failed' && (
+                    <button className="btn-quiet px-3 py-1 text-xs" onClick={() => replay(e.id)}>
+                      Replay
+                    </button>
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -161,7 +177,7 @@ export function IntegrationsPanel({
       </div>
 
       {error && (
-        <p role="alert" className="text-sm text-red-600 lg:col-span-2">
+        <p role="alert" className="text-sm text-alert lg:col-span-2">
           {error}
         </p>
       )}

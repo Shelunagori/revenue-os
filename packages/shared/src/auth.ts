@@ -24,6 +24,8 @@ export const PublicUser = z.object({
   email: z.string(),
   role: Role,
   tenantId: z.string().uuid().nullable(),
+  /** One-click demo accounts: read-mostly, destructive settings disabled. */
+  isDemo: z.boolean().optional(),
 });
 export type PublicUser = z.infer<typeof PublicUser>;
 
@@ -43,3 +45,5 @@ export type RefreshResponse = z.infer<typeof RefreshResponse>;
 
 export const MeResponse = z.object({ user: PublicUser, tenant: PublicTenant.nullable() });
 export type MeResponse = z.infer<typeof MeResponse>;
+
+export const DemoLoginBody = z.object({ as: z.enum(['merchant', 'operator']) }).strict();

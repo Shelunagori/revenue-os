@@ -18,11 +18,9 @@ Things noticed during a phase but deliberately not done. Each item names the pha
 ## From Phase 2
 
 - **Shopify install from the Shopify admin / App Store** (no tenant yet): embedded app + session-token exchange + "link to existing merchant" flow. Phase 6.
-- **Retry webhook registration** for shops with `webhooks_registered=false` (pg-boss job with backoff). Moved to Phase 6.
 - **Expiring offline access tokens** (Shopify's newer token model with refresh). Before production.
 - **Customer data export** for `customers/data_request`: generate a JSON export and notify the merchant (we only record the request and counts now). Phase 6.
 - **Inbox payload retention:** purge or trim `webhook_events.payload` after N days (PII minimization). Moved to Phase 7.
-- **Replay failed events** from the UI/API (reset `failed` → `pending`). Phase 6.
 - **Webhook key rotation** with overlap (two active secrets). Phase 7.
 - **Encryption key rotation** (`v2:` ciphertexts, lazy re-encrypt). Path in ADR-0018.
 - **Multi-currency presentment:** we store the presentment currency/total. Shop-currency totals for reporting are not stored yet. Phase 5.
@@ -37,14 +35,12 @@ Things noticed during a phase but deliberately not done. Each item names the pha
 - **Cart-value threshold currency:** `human_threshold_minor` is compared in the cart's currency. Could now reuse the ECB conversion (Phase 6).
 - **Twilio Advanced Opt-Out** must be disabled on the messaging service (we send our own confirmations). Document in deploy steps.
 - **SSE through the Vercel rewrite:** works locally. Verify streaming isn't buffered on Vercel at deploy; the client already falls back by reconnecting every 2 s.
-- **Per-tenant contact frequency caps across journeys** (a customer with 3 abandoned carts gets 3 journeys). Add "one active journey per phone" or a daily cap. Phase 6.
 - **PII_PEPPER rotation** (dual-hash lookup during rotation); suppression is per tenant, so consider a platform-wide do-not-contact list.
-- **Attestation UI** in the dashboard (API only for now). Phase 6.
 
 ## From Phase 4
 
 - **LLM data terms before real traffic:** Gemini free tier may use prompts for product improvement; use a paid tier / DPA (EU). Groq/Cloudflare: verify current terms. Verify default model ids (env `LLM_MODEL`) at deploy.
-- **Locale per customer:** calls use `VOICE_LANGUAGE` (en-US) for everyone; a German phone should get German STT/TTS and copy (and SMS templates). Phase 6.
+- **Locale per customer (German etc.):** English only by decision (Phase 6). A German phone should get German STT/TTS and copy (and SMS templates).
 - **Warm transfer** (AI → live closer on the same call via `<Dial>`) instead of a callback task, when closers have presence/availability.
 - **Retry policy for unanswered AI calls** (today: one attempt; `no_answer` closes the task).
 - **Closer phone on profile** (today entered per bridge, not stored) + closer presence/availability.
@@ -63,3 +59,13 @@ Things noticed during a phase but deliberately not done. Each item names the pha
 - **ECB outage:** if no rate arrives for days, credits stay pending (safe). Add an alert.
 - **Link click by forwarding** (the customer forwards the SMS) counts as a click; acceptable, noted.
 - **k6 concurrent wallet race test** (Phase 7).
+
+## From Phase 6
+
+- **Debt state in the seed:** the seed keeps every merchant funded (one runs low) because a correct debt scenario would require pausing later contacts inside the simulation; debt is shown live instead.
+- **Seed scale vs Neon free tier:** ~20k checkouts ≈ 120–160 MB with indexes; re-check size before increasing.
+- **Journey list pagination/filters UI** (API has status + limit; add search by order id, date range).
+- **Agent profile + presence** for closers (phone stored, availability), see Phase 4 note.
+- **Operator: pooled incrementality across merchants** with CI (Phase 5 note) and CSV export.
+- **Accessibility audit** (axe) and visual regression snapshots in CI. Phase 7.
+- **Refresh-token rate limit** now 6× login per IP; revisit with per-user limiting behind the proxy.

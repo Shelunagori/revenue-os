@@ -75,6 +75,8 @@ export const EnvSchema = z.object({
   VOICE_TTS: z.string().default('Polly.Joanna'),
   // Real human bridging (agent phone <-> customer) behind a flag (user decision 3).
   HUMAN_BRIDGE_ENABLED: bool.default(false),
+  // One-click demo logins (seeded demo accounts only).
+  DEMO_LOGIN_ENABLED: bool.default(true),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
 });
 export type Env = z.infer<typeof EnvSchema>;

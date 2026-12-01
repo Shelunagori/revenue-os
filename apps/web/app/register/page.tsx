@@ -33,7 +33,7 @@ export default function RegisterPage() {
       footer={
         <p>
           Already registered?{' '}
-          <Link href="/login" className="text-indigo-600 underline">
+          <Link href="/login" className="text-moss underline">
             Log in
           </Link>
         </p>

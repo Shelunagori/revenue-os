@@ -5,6 +5,7 @@ import { candidateZones, isAllowedAt, nextAllowedAt } from '../compliance/quiet-
 import { safeError } from '../ingestion/processor.js';
 import type { JourneyDeps } from '../journeys/deps.js';
 import { journeyEvent } from '../journeys/events.js';
+import { isDemoTenant } from '../journeys/settings.js';
 
 /**
  * Sends one queued message AT MOST ONCE.
@@ -119,12 +120,14 @@ export async function sendMessage(
       }
     }
 
+    // Last line of defence: a demo tenant's message is never handed to a real provider.
+    const provider = (await isDemoTenant(tx, job.tenantId)) ? ('simulated' as const) : m.provider;
     await tx
       .updateTable('outbound_messages')
-      .set({ status: 'sending', updated_at: now })
+      .set({ status: 'sending', provider, updated_at: now })
       .where('id', '=', m.id)
       .execute();
-    return m;
+    return { ...m, provider };
   });
   if (!claimed) return;
 

@@ -1,3 +1,4 @@
+import { useSimulated } from '../journeys/settings.js';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { E164 } from '@revenue-os/shared';
@@ -484,7 +485,7 @@ export async function voiceApiRoutes(
       if (!isAllowedAt(now, zonesOf(t!)))
         throw new AppError('CONFLICT', "Outside the customer's 09:00-21:00 window");
       const s = await getSettings(tx, req.auth!.tenantId!);
-      const simulated = s.simulatedMode || deps.env.SIMULATED_MODE_FORCE || !deps.voice.twilio;
+      const simulated = await useSimulated(tx, req.auth!.tenantId!, s, deps.env, deps.voice.twilio);
       const call = await tx
         .insertInto('calls')
         .values({

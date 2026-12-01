@@ -62,11 +62,12 @@ describe('BillingPanel', () => {
     route({ currency: 'USD', balanceMinor: 9212, debtMinor: 0, paused: false });
     render(<BillingPanel />);
     expect(await screen.findByText('$92.12')).toBeTruthy();
-    expect(screen.getByText('link_click')).toBeTruthy();
+    expect(screen.getByText('Clicked link')).toBeTruthy();
+    expect(screen.getByText('Ours')).toBeTruthy();
     expect(screen.getByText('$7.88')).toBeTruthy();
-    expect(await screen.findByText(/\+20\.0 pts/)).toBeTruthy();
-    expect(screen.getByText(/5\.2 to 33\.4 pts/)).toBeTruthy();
-    expect(screen.getByText(/\$315\.00/)).toBeTruthy();
+    expect(await screen.findByText(/20 points more often/)).toBeTruthy();
+    expect(screen.getByText(/between 5 and 33 points/)).toBeTruthy();
+    expect(screen.getByText(/\$315 in extra sales/)).toBeTruthy();
   });
 
   it('shows debt and the paused banner when the wallet is empty', async () => {
@@ -96,5 +97,35 @@ describe('BillingPanel', () => {
           String(u).endsWith('/billing/topups') && JSON.parse(String(i!.body)).amountMajor === 100,
       ),
     ).toBe(true);
+  });
+});
+
+describe('BillingPanel list', () => {
+  it('shows the 15 latest orders and expands on request', async () => {
+    const many = Array.from({ length: 40 }, (_, i) => ({
+      id: `00000000-0000-0000-0000-${String(i).padStart(12, '0')}`,
+      orderExternalId: `o${i}`,
+      status: 'credited',
+      reasons: ['answered_call'],
+      orderAmountMinor: 1000,
+      orderCurrency: 'USD',
+      feeMinor: 150,
+      feeCurrency: 'USD',
+      reversedFeeMinor: 0,
+      taggedOnShopify: false,
+      evaluatedAt: '2026-12-01T00:00:00Z',
+    }));
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/billing/wallet'))
+        return json(200, { currency: 'USD', balanceMinor: 100, debtMinor: 0, paused: false });
+      if (url.endsWith('/billing/credits')) return json(200, { credits: many });
+      return json(200, report);
+    });
+    render(<BillingPanel />);
+    expect(await screen.findByText('o0')).toBeTruthy();
+    expect(screen.queryByText('o20')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /show all 40/i }));
+    expect(screen.getByText('o39')).toBeTruthy();
   });
 });

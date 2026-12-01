@@ -9,7 +9,7 @@ import { sms1, sms2 } from '../messaging/templates.js';
 import type { JourneyDeps } from './deps.js';
 import { journeyEvent } from './events.js';
 import { holdoutBucket } from './holdout.js';
-import { getSettings } from './settings.js';
+import { getSettings, useSimulated } from './settings.js';
 import { openCredit, tickBilling } from '../billing/credits.js';
 import { walletState } from '../billing/ledger.js';
 import { trackedLink } from '../billing/links.js';
@@ -53,6 +53,31 @@ export async function ensureJourney(
     .where('c.id', '=', checkoutId)
     .executeTakeFirst();
   if (!c || c.status === 'completed') return;
+  if (
+    await tx
+      .selectFrom('recovery_journeys')
+      .select('id')
+      .where('checkout_id', '=', c.id)
+      .executeTakeFirst()
+  )
+    return;
+
+  // One active journey per phone: a second cart inside an open journey's window is
+  // merged into it (no second set of messages/calls to the same person).
+  if (c.phone_e164) {
+    const open = await tx
+      .selectFrom('recovery_journeys as j')
+      .innerJoin('checkouts as oc', 'oc.id', 'j.checkout_id')
+      .select('j.id')
+      .where('oc.phone_e164', '=', c.phone_e164)
+      .where('j.status', 'in', ['scheduled', 'active'])
+      .where('j.checkout_id', '!=', c.id)
+      .executeTakeFirst();
+    if (open) {
+      await journeyEvent(tx, tenantId, open.id, 'checkout_merged', { checkout_id: c.id });
+      return;
+    }
+  }
 
   const s = await getSettings(tx, tenantId);
   const t0 = new Date(c.source_created_at ?? c.created_at);
@@ -477,8 +502,13 @@ async function runStep(ctx: Ctx, step: JourneyStep): Promise<Date | null> {
           await recoveryLink(ctx, 'sms2'),
         );
       }
-      const simulated =
-        ctx.settings.simulatedMode || ctx.deps.env.SIMULATED_MODE_FORCE || !ctx.deps.twilio;
+      const simulated = await useSimulated(
+        ctx.tx,
+        ctx.tenantId,
+        ctx.settings,
+        ctx.deps.env,
+        ctx.deps.twilio,
+      );
       const msg = await ctx.tx
         .insertInto('outbound_messages')
         .values({
@@ -589,6 +619,7 @@ export async function issueDiscountCode(
       .selectFrom('shopify_shops')
       .select('id')
       .where('uninstalled_at', 'is', null)
+      .where('access_token_enc', 'is not', null) // a shop we can actually call
       .executeTakeFirst());
   const provider = shopActive ? ('shopify' as const) : ('local' as const);
   for (let attempt = 0; attempt < 5; attempt++) {

@@ -6,6 +6,40 @@ import { insertShop, makeApp, ownerQuery, register, resetDb } from './helpers.js
 import { QUEUE_URL } from './db-urls.js';
 
 describe('PII masking in logs', () => {
+  it('keeps request/response details in access logs (masking must not flatten req/res)', async () => {
+    const lines: string[] = [];
+    const stream = new Writable({
+      write(chunk, _enc, cb) {
+        lines.push(String(chunk));
+        cb();
+      },
+    });
+    const app = await makeApp({ LOG_LEVEL: 'info' }, { logStream: stream });
+    await app.inject({ method: 'GET', url: '/health' });
+    await app.close();
+    const incoming = lines.map((l) => JSON.parse(l)).find((l) => l.msg === 'incoming request');
+    const done = lines.map((l) => JSON.parse(l)).find((l) => l.msg === 'request completed');
+    expect(incoming.req).toMatchObject({ method: 'GET', url: '/health' });
+    expect(done.res).toMatchObject({ statusCode: 200 });
+  });
+
+  it('masks phone numbers that appear in logged URLs', async () => {
+    const lines: string[] = [];
+    const stream = new Writable({
+      write(chunk, _enc, cb) {
+        lines.push(String(chunk));
+        cb();
+      },
+    });
+    const app = await makeApp({ LOG_LEVEL: 'info' }, { logStream: stream });
+    await app.inject({ method: 'GET', url: '/api/v1/consent?phone=%2B4915112345678' });
+    await app.inject({ method: 'GET', url: '/api/v1/consent?phone=+4915112345678' });
+    await app.close();
+    const out = lines.join('\n');
+    expect(out).not.toMatch(/4915112345678/);
+    expect(out).toContain('/api/v1/consent?phone=');
+  });
+
   it('masks email and phone anywhere in log objects', async () => {
     const lines: string[] = [];
     const stream = new Writable({

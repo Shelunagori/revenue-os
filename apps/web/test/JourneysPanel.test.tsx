@@ -95,7 +95,7 @@ describe('JourneysPanel', () => {
         opened = true;
         return json(200, detail);
       },
-      'GET /api/v1/journeys/stream?after=0': () => sseResponse(opened ? [live] : []),
+      'GET /api/v1/journeys/stream': () => sseResponse(opened ? [live] : []),
     });
     render(<JourneysPanel />);
     fireEvent.click(await screen.findByText('chk_1'));

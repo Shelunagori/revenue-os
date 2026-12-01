@@ -30,18 +30,23 @@ export function parseSse(buffer: string): { events: unknown[]; rest: string } {
 export async function streamJourneyEvents(
   onEvent: (e: JourneyEvent) => void,
   signal: AbortSignal,
-  after = 0,
+  after?: number,
 ): Promise<void> {
-  let cursor = after;
+  // no cursor on the first request: the server starts at "now" (no history replay)
+  let cursor: number | undefined = after;
   while (!signal.aborted) {
     try {
-      let res = await fetch(`/api/v1/journeys/stream?after=${cursor}`, {
+      const url = () =>
+        cursor === undefined
+          ? '/api/v1/journeys/stream'
+          : `/api/v1/journeys/stream?after=${cursor}`;
+      let res = await fetch(url(), {
         headers: { authorization: `Bearer ${getAccessToken() ?? ''}` },
         credentials: 'same-origin',
         signal,
       });
       if (res.status === 401 && (await refreshSession())) {
-        res = await fetch(`/api/v1/journeys/stream?after=${cursor}`, {
+        res = await fetch(url(), {
           headers: { authorization: `Bearer ${getAccessToken() ?? ''}` },
           credentials: 'same-origin',
           signal,
@@ -57,7 +62,7 @@ export async function streamJourneyEvents(
         const parsed = parseSse(buf + dec.decode(value, { stream: true }));
         buf = parsed.rest;
         for (const e of parsed.events as JourneyEvent[]) {
-          cursor = Math.max(cursor, e.id);
+          cursor = Math.max(cursor ?? 0, e.id);
           onEvent(e);
         }
       }

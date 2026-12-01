@@ -1,5 +1,71 @@
 @import 'tailwindcss';
 
-body {
-  @apply bg-slate-50 text-slate-900 antialiased;
+/* Design tokens (Phase 6 brief: deep green for trust/growth, warm amber for actions). */
+@theme {
+  --color-pine: #0e3b2e;
+  --color-moss: #2f7a55;
+  --color-moss-soft: #e3f0e8;
+  --color-amber: #e39a2d;
+  --color-amber-ink: #9a5b0b;
+  --color-amber-soft: #fbf0dc;
+  --color-ink: #16211c;
+  --color-sage: #5e6e66;
+  --color-mist: #f2f6f3;
+  --color-line: #dfe7e2;
+  --color-alert: #b4412f;
+  --font-display: var(--font-bricolage), ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-public-sans), ui-sans-serif, system-ui, sans-serif;
+}
+
+@layer base {
+  body {
+    @apply bg-white font-sans text-ink antialiased;
+  }
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-amber;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * {
+      animation: none !important;
+      transition: none !important;
+    }
+  }
+}
+
+@layer components {
+  /* the one big number each page leads with */
+  .headline-num {
+    @apply font-display text-6xl font-semibold tracking-tight text-pine sm:text-7xl;
+    font-variant-numeric: tabular-nums;
+  }
+  .page-title {
+    @apply text-lg text-sage;
+  }
+  .section {
+    @apply mt-12 border-t border-line pt-8;
+  }
+  .section-title {
+    @apply font-display text-xl font-semibold text-pine;
+  }
+  .btn-primary {
+    @apply inline-flex items-center justify-center rounded-full bg-amber px-5 py-2.5 font-semibold text-ink hover:bg-[#d58c20] disabled:opacity-50;
+  }
+  .btn-quiet {
+    @apply inline-flex items-center justify-center rounded-full border border-line px-4 py-2 text-sm font-medium text-pine hover:bg-mist disabled:opacity-50;
+  }
+  .field {
+    @apply rounded-lg border border-line bg-white px-3 py-2 text-ink;
+  }
+  .data-table {
+    @apply w-full text-left text-sm;
+  }
+  .data-table th {
+    @apply pb-2 font-medium text-sage;
+  }
+  .data-table td {
+    @apply border-t border-line py-2 pr-3;
+  }
+  .pill {
+    @apply inline-block rounded-full bg-mist px-2 py-0.5 text-xs text-pine;
+  }
 }

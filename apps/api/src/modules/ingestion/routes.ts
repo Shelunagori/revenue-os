@@ -10,7 +10,9 @@ import { withContext, type Db } from '../../db/client.js';
 import type { Env } from '../../env.js';
 import { decrypt } from '../../lib/crypto.js';
 import { AppError, parse } from '../../lib/errors.js';
-import type { Queue } from '../../queue/queue.js';
+import { QUEUES, type Queue } from '../../queue/queue.js';
+import { audit } from '../../lib/audit.js';
+import { z } from 'zod';
 import { acceptEvent } from './inbox.js';
 import { PRIVACY_TOPICS } from './processor.js';
 import { verifyGenericSignature, verifyShopifyWebhook } from './signatures.js';
@@ -107,7 +109,47 @@ export async function webhookRoutes(
   });
 }
 
-export async function ingestionApiRoutes(app: FastifyInstance, { db }: { db: Db }): Promise<void> {
+export async function ingestionApiRoutes(
+  app: FastifyInstance,
+  { db, queue }: { db: Db; queue: Queue },
+): Promise<void> {
+  // Replay a failed delivery after fixing the cause (owner/admin).
+  app.post<{ Params: { id: string } }>(
+    '/events/:id/replay',
+    { preHandler: app.requireRole('owner', 'admin') },
+    async (req, reply) => {
+      const id = parse(z.string().uuid(), req.params.id);
+      const ok = await withContext(
+        db,
+        { tenantId: req.auth!.tenantId, userId: req.auth!.userId },
+        async (tx) => {
+          const r = await tx
+            .updateTable('webhook_events')
+            .set({ status: 'pending', attempts: 0, last_error: null })
+            .where('id', '=', id)
+            .where('status', '=', 'failed')
+            .returning('id')
+            .executeTakeFirst();
+          if (r)
+            await audit(tx, {
+              tenantId: req.auth!.tenantId,
+              actorUserId: req.auth!.userId,
+              action: 'ingestion.event_replayed',
+              target: `event:${id}`,
+            });
+          return !!r;
+        },
+      );
+      if (!ok) throw new AppError('NOT_FOUND', 'No failed event with this id');
+      await queue.enqueue(
+        QUEUES.ingestProcess,
+        { eventId: id, tenantId: req.auth!.tenantId! },
+        { singletonKey: id },
+      );
+      return reply.code(202).send({ status: 'pending' });
+    },
+  );
+
   app.get(
     '/events',
     { preHandler: app.requireRole('owner', 'admin', 'agent') },

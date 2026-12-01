@@ -38,3 +38,28 @@ export async function saveSettings(tx: Tx, tenantId: string, s: JourneySettings)
     .onConflict((oc) => oc.column('tenant_id').doUpdateSet(row))
     .execute();
 }
+
+export async function isDemoTenant(tx: Tx, tenantId: string): Promise<boolean> {
+  return !!(
+    await tx.selectFrom('tenants').select('is_demo').where('id', '=', tenantId).executeTakeFirst()
+  )?.is_demo;
+}
+
+/**
+ * Single place deciding simulated vs real providers. A DEMO tenant is always
+ * simulated, whatever its settings or the environment say.
+ */
+export async function useSimulated(
+  tx: Tx,
+  tenantId: string,
+  settings: Pick<JourneySettings, 'simulatedMode'>,
+  env: { SIMULATED_MODE_FORCE: boolean },
+  realProvider: unknown,
+): Promise<boolean> {
+  return (
+    settings.simulatedMode ||
+    env.SIMULATED_MODE_FORCE ||
+    !realProvider ||
+    (await isDemoTenant(tx, tenantId))
+  );
+}

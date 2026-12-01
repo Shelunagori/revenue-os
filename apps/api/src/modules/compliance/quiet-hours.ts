@@ -39,7 +39,7 @@ function offsetMs(t: Date, zone: string): number {
 }
 
 /** Wall-clock time in a zone -> UTC instant (DST-safe outside the 1-3am gap). */
-function zonedToUtc(y: number, m: number, d: number, h: number, zone: string): Date {
+export function zonedToUtc(y: number, m: number, d: number, h: number, zone: string): Date {
   const guess = Date.UTC(y, m - 1, d, h, 0);
   let t = guess - offsetMs(new Date(guess), zone);
   const second = guess - offsetMs(new Date(t), zone);

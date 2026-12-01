@@ -8,6 +8,8 @@ export interface AccessClaims {
   userId: string;
   tenantId: string | null;
   role: Role;
+  /** demo account: destructive actions are blocked */
+  isDemo?: boolean;
 }
 
 export class TokenService {
@@ -21,7 +23,7 @@ export class TokenService {
   }
 
   signAccess(c: AccessClaims): Promise<string> {
-    return new SignJWT({ tid: c.tenantId, role: c.role })
+    return new SignJWT({ tid: c.tenantId, role: c.role, ...(c.isDemo ? { dm: true } : {}) })
       .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
       .setSubject(c.userId)
       .setIssuer(this.issuer)
@@ -42,6 +44,7 @@ export class TokenService {
       userId: payload.sub,
       tenantId: typeof payload.tid === 'string' ? payload.tid : null,
       role: payload.role as Role,
+      isDemo: payload.dm === true,
     };
   }
 }

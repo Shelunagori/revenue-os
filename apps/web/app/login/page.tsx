@@ -29,11 +29,15 @@ export default function LoginPage() {
       footer={
         <>
           <p>
-            Demo login: <code>demo@revenue-os.dev</code> / <code>demo-password-123</code>
+            Just looking?{' '}
+            <Link href="/" className="text-moss underline">
+              Try the demo
+            </Link>{' '}
+            without an account.
           </p>
           <p className="mt-2">
             No account?{' '}
-            <Link href="/register" className="text-indigo-600 underline">
+            <Link href="/register" className="text-moss underline">
               Create a merchant
             </Link>
           </p>

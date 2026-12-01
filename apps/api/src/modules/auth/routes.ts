@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { LoginBody, RegisterBody } from '@revenue-os/shared';
+import { DemoLoginBody, LoginBody, RegisterBody } from '@revenue-os/shared';
 import { AppError, parse } from '../../lib/errors.js';
 import type { AuthService, ClientMeta } from './service.js';
 
@@ -10,6 +10,7 @@ export interface AuthRouteOptions {
   service: AuthService;
   refreshTtlDays: number;
   authRateLimit: number;
+  demoEnabled: boolean;
 }
 
 export async function authRoutes(app: FastifyInstance, opts: AuthRouteOptions): Promise<void> {
@@ -27,6 +28,9 @@ export async function authRoutes(app: FastifyInstance, opts: AuthRouteOptions): 
       maxAge: opts.refreshTtlDays * 86_400,
     });
   const limited = { rateLimit: { max: opts.authRateLimit, timeWindow: '1 minute' } };
+  // Refresh is guarded by a 256-bit single-use token (not guessable), and dashboards
+  // refresh on every load/tab: a separate, higher budget than password login.
+  const refreshLimited = { rateLimit: { max: opts.authRateLimit * 6, timeWindow: '1 minute' } };
 
   app.post('/register', { config: limited }, async (req, reply) => {
     const body = parse(RegisterBody, req.body);
@@ -42,7 +46,16 @@ export async function authRoutes(app: FastifyInstance, opts: AuthRouteOptions): 
     return { accessToken: s.accessToken, user: s.user };
   });
 
-  app.post('/refresh', { config: limited }, async (req, reply) => {
+  // One-click demo ("Try as Merchant" / "Try as Operator"). Off with DEMO_LOGIN_ENABLED=false.
+  app.post('/demo', { config: limited }, async (req, reply) => {
+    if (!opts.demoEnabled) throw new AppError('NOT_FOUND', 'Route not found');
+    const { as } = parse(DemoLoginBody, req.body);
+    const s = await service.demoLogin(as, meta(req));
+    setRefresh(reply, s.refreshToken);
+    return { accessToken: s.accessToken, user: s.user };
+  });
+
+  app.post('/refresh', { config: refreshLimited }, async (req, reply) => {
     const token = req.cookies[REFRESH_COOKIE];
     if (!token) {
       throw new AppError('UNAUTHORIZED', 'Missing refresh token');

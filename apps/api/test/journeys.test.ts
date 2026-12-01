@@ -549,8 +549,12 @@ describe('holdout (10% default, deterministic per tenant+customer)', () => {
 
   it('assignment is stable: same customer, new checkout, same group', async () => {
     await settings({ holdoutPercent: 50 });
+    // same customer id, different phone (the same phone would be merged into one journey)
     await ingest(abandonedEvent({ sms: true, checkoutId: 'a1' }), T('2026-12-01T10:01:00Z'));
-    await ingest(abandonedEvent({ sms: true, checkoutId: 'a2' }), T('2026-12-01T10:02:00Z'));
+    await ingest(
+      abandonedEvent({ sms: true, checkoutId: 'a2', phone: '+4915112345679' }),
+      T('2026-12-01T10:02:00Z'),
+    );
     const rows = (await ownerQuery('SELECT is_holdout, holdout_bucket FROM recovery_journeys'))
       .rows;
     expect(rows).toHaveLength(2);
@@ -619,6 +623,17 @@ describe('journeys API, live stream, simulator', () => {
     expect(x.statusCode).toBe(404);
   });
 
+  it('SSE stream without a cursor starts at "now" (no history replay)', async () => {
+    await ingest(abandonedEvent({ sms: true }), T('2026-12-01T10:01:00Z'));
+    await runJourneys(queue, T('2026-12-01T10:30:00Z'));
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/v1/journeys/stream?once=1',
+      headers: auth(),
+    });
+    expect(res.body).not.toContain('event: journey');
+  });
+
   it('SSE stream emits journey events after a cursor', async () => {
     await ingest(abandonedEvent({ sms: true }), T('2026-12-01T10:01:00Z'));
     await runJourneys(queue, T('2026-12-01T10:30:00Z'));
@@ -656,5 +671,26 @@ describe('journeys API, live stream, simulator', () => {
       payload: { phone: PHONE, body: 'hi' },
     });
     expect(inbound.statusCode).toBe(409);
+  });
+});
+
+describe('one active journey per phone', () => {
+  it('a second cart from the same phone inside an open journey is merged, not contacted twice', async () => {
+    await ingest(abandonedEvent({ sms: true, checkoutId: 'p1' }), T('2026-12-01T10:01:00Z'));
+    await ingest(abandonedEvent({ sms: true, checkoutId: 'p2' }), T('2026-12-01T10:05:00Z'));
+    expect((await ownerQuery('SELECT count(*)::int AS n FROM recovery_journeys')).rows[0].n).toBe(
+      1,
+    );
+    expect(
+      (
+        await ownerQuery(
+          `SELECT count(*)::int AS n FROM journey_events WHERE type = 'checkout_merged'`,
+        )
+      ).rows[0].n,
+    ).toBe(1);
+    await runJourneys(queue, T('2026-12-01T10:30:00Z'));
+    expect((await ownerQuery('SELECT count(*)::int AS n FROM outbound_messages')).rows[0].n).toBe(
+      1,
+    );
   });
 });

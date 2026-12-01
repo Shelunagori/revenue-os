@@ -79,34 +79,31 @@ export function HumanQueuePanel() {
     });
 
   return (
-    <section className="mt-10 rounded-xl bg-white p-5 shadow-sm ring-1 ring-slate-200">
-      <h2 className="font-semibold">Human closer queue</h2>
-      {tasks.length === 0 && <p className="mt-3 text-sm text-slate-500">No calls waiting.</p>}
+    <section className="mt-10">
+      <h2 className="section-title">Human closer queue</h2>
+      {tasks.length === 0 && <p className="mt-3 text-sm text-sage">No calls waiting.</p>}
       <ul className="mt-3 space-y-2 text-sm">
         {tasks.map((t) => (
           <li key={t.id} className="flex items-center justify-between gap-2">
             <span>
               {t.phoneMasked} · {money(t.totalMinor, t.currency)} · {t.reason}
-              <span className="ml-2 text-slate-500">
+              <span className="ml-2 text-sage">
                 {new Date(t.notBefore).toLocaleTimeString()}–
                 {new Date(t.notAfter).toLocaleTimeString()}
               </span>
             </span>
             {t.status === 'pending' && (
-              <button
-                onClick={() => claim(t.id)}
-                className="rounded-lg border border-slate-300 px-2 py-1 hover:bg-slate-50"
-              >
+              <button onClick={() => claim(t.id)} className="btn-quiet">
                 Claim
               </button>
             )}
-            {t.status === 'in_progress' && <span className="text-slate-500">claimed</span>}
+            {t.status === 'in_progress' && <span className="text-sage">claimed</span>}
           </li>
         ))}
       </ul>
 
       {claimed && (
-        <form onSubmit={save} className="mt-4 space-y-2 border-t border-slate-100 pt-4 text-sm">
+        <form onSubmit={save} className="mt-4 space-y-2 border-t border-line pt-4 text-sm">
           <p>
             Call <span className="font-mono font-semibold">{claimed.phone}</span> · cart{' '}
             {money(claimed.cart.totalMinor, claimed.cart.currency)}
@@ -121,13 +118,9 @@ export function HumanQueuePanel() {
                 value={agentPhone}
                 onChange={(e) => setAgentPhone(e.target.value)}
                 placeholder="+49..."
-                className="rounded-lg border border-slate-300 px-2 py-1"
+                className="rounded-lg border border-line px-2 py-1"
               />
-              <button
-                type="button"
-                onClick={connect}
-                className="rounded-lg border border-slate-300 px-2 py-1 hover:bg-slate-50"
-              >
+              <button type="button" onClick={connect} className="btn-quiet">
                 Bridge call
               </button>
             </div>
@@ -137,7 +130,7 @@ export function HumanQueuePanel() {
             <select
               value={outcome}
               onChange={(e) => setOutcome(e.target.value)}
-              className="ml-2 rounded-lg border border-slate-300 px-2 py-1"
+              className="ml-2 rounded-lg border border-line px-2 py-1"
             >
               {OUTCOMES.map(([v, l]) => (
                 <option key={v} value={v}>
@@ -150,14 +143,12 @@ export function HumanQueuePanel() {
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
             placeholder="Notes"
-            className="w-full rounded-lg border border-slate-300 px-2 py-1"
+            className="w-full rounded-lg border border-line px-2 py-1"
           />
-          <button className="rounded-lg bg-indigo-600 px-3 py-1.5 font-medium text-white hover:bg-indigo-500">
-            Save outcome
-          </button>
+          <button className="btn-primary">Save outcome</button>
         </form>
       )}
-      {msg && <p className="mt-3 rounded bg-slate-50 p-2 text-sm">{msg}</p>}
+      {msg && <p className="mt-3 rounded bg-mist p-2 text-sm">{msg}</p>}
     </section>
   );
 }

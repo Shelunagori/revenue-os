@@ -76,9 +76,9 @@ export function WakeUpPopup({ check = checkHealth, delayMs = 2000, pollMs = 2000
         aria-live="polite"
         className="w-full max-w-sm rounded-xl bg-white p-6 text-center shadow-xl"
       >
-        <div className="mx-auto mb-4 h-8 w-8 animate-spin rounded-full border-4 border-slate-200 border-t-indigo-600" />
-        <p className="font-medium text-slate-900">Server is waking up, few seconds...</p>
-        <p className="mt-2 text-sm text-slate-500">
+        <div className="mx-auto mb-4 h-8 w-8 animate-spin rounded-full border-4 border-line border-t-moss" />
+        <p className="font-medium text-ink">Server is waking up, few seconds...</p>
+        <p className="mt-2 text-sm text-sage">
           The demo API runs on a free tier that sleeps when idle. This closes automatically.
         </p>
       </div>

@@ -12,6 +12,8 @@ interface AuthState {
   login: (b: LoginBody) => Promise<void>;
   register: (b: RegisterBody) => Promise<void>;
   logout: () => Promise<void>;
+  /** reload the signed-in user after a token was set elsewhere (demo buttons) */
+  refresh: () => Promise<void>;
 }
 
 const Ctx = createContext<AuthState | null>(null);
@@ -64,7 +66,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setStatus('anonymous');
   }, []);
 
-  return <Ctx.Provider value={{ status, me, login, register, logout }}>{children}</Ctx.Provider>;
+  const refresh = useCallback(async () => {
+    await loadMe().catch(() => setStatus('anonymous'));
+  }, [loadMe]);
+
+  return (
+    <Ctx.Provider value={{ status, me, login, register, logout, refresh }}>{children}</Ctx.Provider>
+  );
 }
 
 export function useAuth(): AuthState {

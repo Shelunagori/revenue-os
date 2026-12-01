@@ -12,7 +12,7 @@
     "test": "vitest run --coverage",
     "db:bootstrap": "tsx --env-file-if-exists=.env src/db/bootstrap.ts",
     "db:migrate": "tsx --env-file-if-exists=.env src/db/migrate.ts",
-    "db:seed": "tsx --env-file-if-exists=.env src/db/seed.ts",
+    "db:seed": "tsx --env-file-if-exists=.env src/scripts/seed-demo.ts",
     "platform-admin:create": "tsx --env-file-if-exists=.env src/scripts/create-platform-admin.ts"
   },
   "dependencies": {

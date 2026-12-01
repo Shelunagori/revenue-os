@@ -83,8 +83,34 @@ export class AuthService {
       userId: user.id,
       tenantId: user.tenantId,
       role: user.role,
+      isDemo: user.isDemo,
     });
     return { accessToken, refreshToken, user };
+  }
+
+  /** One-click demo login (no password). Only users flagged is_demo can be reached. */
+  async demoLogin(kind: 'merchant' | 'operator', meta: ClientMeta): Promise<Session> {
+    const { rows } = await sql<{ id: string; tenant_id: string | null; email: string; role: Role }>`
+      SELECT * FROM auth_demo_user(${kind})`.execute(this.db);
+    const row = rows[0];
+    if (!row) throw new AppError('NOT_FOUND', 'Demo data is not seeded');
+    const user: PublicUser = {
+      id: row.id,
+      email: row.email,
+      role: row.role,
+      tenantId: row.tenant_id,
+      isDemo: true,
+    };
+    return withContext(this.db, { tenantId: row.tenant_id, userId: row.id }, async (tx) => {
+      await audit(tx, {
+        tenantId: row.tenant_id,
+        actorUserId: row.id,
+        action: 'auth.demo_login',
+        meta: { as: kind },
+        ...meta,
+      });
+      return this.session(tx, user, meta);
+    });
   }
 
   async register(body: RegisterBody, meta: ClientMeta): Promise<Session> {
@@ -266,11 +292,16 @@ export class AuthService {
   private async accessFor(tx: Tx, userId: string): Promise<string | null> {
     const user = await tx
       .selectFrom('users')
-      .select(['id', 'tenant_id', 'role'])
+      .select(['id', 'tenant_id', 'role', 'is_demo'])
       .where('id', '=', userId)
       .executeTakeFirst();
     return user
-      ? this.tokens.signAccess({ userId: user.id, tenantId: user.tenant_id, role: user.role })
+      ? this.tokens.signAccess({
+          userId: user.id,
+          tenantId: user.tenant_id,
+          role: user.role,
+          isDemo: user.is_demo,
+        })
       : null;
   }
 
@@ -328,7 +359,7 @@ export class AuthService {
     return withContext(this.db, { tenantId, userId }, async (tx) => {
       const u = await tx
         .selectFrom('users')
-        .select(['id', 'email', 'role', 'tenant_id'])
+        .select(['id', 'email', 'role', 'tenant_id', 'is_demo'])
         .where('id', '=', userId)
         .executeTakeFirst();
       if (!u) throw new AppError('UNAUTHORIZED', INVALID_SESSION);
@@ -340,7 +371,13 @@ export class AuthService {
             .executeTakeFirst()
         : undefined;
       return {
-        user: { id: u.id, email: u.email, role: u.role, tenantId: u.tenant_id },
+        user: {
+          id: u.id,
+          email: u.email,
+          role: u.role,
+          tenantId: u.tenant_id,
+          ...(u.is_demo ? { isDemo: true } : {}),
+        },
         tenant: t ?? null,
       };
     });

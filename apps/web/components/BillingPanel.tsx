@@ -3,14 +3,22 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { CreditsResponse, IncrementalityReport, WalletResponse } from '@revenue-os/shared';
 import { api, ApiError } from '../lib/api';
+import { money, percent } from '../lib/format';
 
-const money = (minor: number | null, currency: string | null) =>
-  minor === null || !currency
-    ? '—'
-    : new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(minor / 100);
-const pts = (x: number) => `${x >= 0 ? '+' : ''}${(x * 100).toFixed(1)} pts`;
 const day = (d: Date) => d.toISOString().slice(0, 10);
+const REASON: Record<string, string> = {
+  link_click: 'Clicked link',
+  discount_code: 'Used code',
+  answered_call: 'Answered call',
+};
+const STATUS: Record<string, string> = {
+  credited: 'Ours',
+  not_credited: 'Not ours',
+  pending: 'Checking',
+};
+const PAGE = 15;
 
+/** Billing: one headline (wallet), the honest lift, then recent orders in plain words. */
 export function BillingPanel({
   navigate = (url: string) => window.location.assign(url),
 }: {
@@ -19,6 +27,7 @@ export function BillingPanel({
   const [wallet, setWallet] = useState<WalletResponse | null>(null);
   const [credits, setCredits] = useState<CreditsResponse['credits']>([]);
   const [report, setReport] = useState<IncrementalityReport | null>(null);
+  const [all, setAll] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -30,7 +39,7 @@ export function BillingPanel({
       api<IncrementalityReport>(`/reports/incrementality?from=${day(from)}&to=${day(to)}`),
     ]);
     setWallet(w);
-    setCredits(c.credits);
+    setCredits(c.credits ?? []);
     setReport(r);
   }, []);
   useEffect(() => {
@@ -46,127 +55,135 @@ export function BillingPanel({
       });
       if (r.confirmationUrl) return navigate(r.confirmationUrl); // approve on the Shopify bill
       await load();
-      setMsg(`Added ${money(amountMajor * 100, wallet?.currency ?? 'USD')} (simulated).`);
+      setMsg(`Added ${money(amountMajor * 100, wallet?.currency ?? 'USD', { whole: true })}.`);
     } catch (e) {
       setMsg(e instanceof ApiError ? e.message : 'Top-up failed');
     }
   }
 
+  const shown = all ? credits : credits.slice(0, PAGE);
+  const lift = report?.lift;
   return (
-    <section className="mt-10 grid gap-6 lg:grid-cols-3">
-      <div className="rounded-xl bg-white p-5 shadow-sm ring-1 ring-slate-200">
-        <h2 className="font-semibold">Wallet</h2>
-        <p className="mt-2 text-3xl font-semibold">
-          {wallet ? money(wallet.balanceMinor, wallet.currency) : '…'}
+    <div>
+      <p className="page-title">Wallet balance</p>
+      <p className="headline-num mt-1">
+        {wallet ? money(wallet.balanceMinor, wallet.currency) : '…'}
+      </p>
+      {wallet?.paused ? (
+        <p className="mt-3 max-w-prose rounded-lg bg-amber-soft p-3 text-sm text-amber-ink">
+          New contacts are paused until you top up.
+          {wallet.debtMinor > 0 && (
+            <>
+              {' '}
+              Debt {money(wallet.debtMinor, wallet.currency)} (fees for shoppers contacted earlier).
+            </>
+          )}
         </p>
-        {wallet?.paused && (
-          <p className="mt-2 rounded bg-amber-50 p-2 text-sm text-amber-800">
-            New contacts are paused until you top up.
-            {wallet.debtMinor > 0 && (
-              <span className="block">
-                Debt {money(wallet.debtMinor, wallet.currency)} (fees for journeys contacted
-                earlier).
-              </span>
-            )}
-          </p>
-        )}
-        <div className="mt-4 flex flex-wrap gap-2">
-          {[50, 100, 250, 500].map((a) => (
-            <button
-              key={a}
-              onClick={() => topup(a)}
-              className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-50"
-            >
-              ${a}
-            </button>
-          ))}
-        </div>
-        <p className="mt-2 text-xs text-slate-500">
-          Shopify stores pay on their Shopify bill; others are simulated.
+      ) : (
+        <p className="mt-2 text-sage">
+          We take our share of each recovered order from this balance.
         </p>
-        {msg && <p className="mt-2 text-sm">{msg}</p>}
+      )}
+      <div className="mt-5 flex flex-wrap items-center gap-2">
+        <span className="mr-1 text-sm text-sage">Add funds</span>
+        {[50, 100, 250, 500].map((a) => (
+          <button key={a} onClick={() => topup(a)} className="btn-quiet">
+            ${a}
+          </button>
+        ))}
       </div>
+      <p className="mt-2 text-sm text-sage">
+        Shopify stores pay on their Shopify bill. Other stores use a simulated top-up in this demo.
+      </p>
+      {msg && <p className="mt-2 text-sm">{msg}</p>}
 
-      <div className="rounded-xl bg-white p-5 shadow-sm ring-1 ring-slate-200 lg:col-span-2">
-        <h2 className="font-semibold">Incrementality (last 30 days, holdout-based)</h2>
-        {report && (
-          <div className="mt-3 grid gap-3 text-sm sm:grid-cols-3">
-            <div>
-              <p className="text-slate-500">Recovery rate</p>
+      {report && (
+        <section className="section">
+          <h2 className="section-title">Is it working?</h2>
+          {report.insufficientData || lift?.absolute === null || lift?.absolute === undefined ? (
+            <p className="mt-3 max-w-prose text-sage">
+              Not enough holdout data yet in the last 30 days. Check back in a few weeks.
+            </p>
+          ) : (
+            <div className="mt-3 max-w-prose space-y-2">
               <p>
-                treated {(100 * (report.treated.rate ?? 0)).toFixed(1)}% (n=
-                {report.treated.journeys}) · holdout {(100 * (report.holdout.rate ?? 0)).toFixed(1)}
-                % (n=
-                {report.holdout.journeys})
+                In the last 30 days, shoppers we contacted bought{' '}
+                {Math.round(Math.abs(lift.absolute) * 100)} points{' '}
+                {lift.absolute >= 0 ? 'more' : 'less'} often than the ones we left alone (
+                {percent(report.treated.rate)} vs {percent(report.holdout.rate)}).
               </p>
-            </div>
-            <div>
-              <p className="text-slate-500">Lift</p>
-              <p className="text-lg font-semibold">
-                {report.lift.absolute === null ? '—' : pts(report.lift.absolute)}
-              </p>
-              {report.lift.ci95 && (
-                <p className="text-slate-500">
-                  95% CI {(report.lift.ci95[0] * 100).toFixed(1)} to{' '}
-                  {(report.lift.ci95[1] * 100).toFixed(1)} pts
+              {lift.ci95 && (
+                <p className="text-sm text-sage">
+                  95% confidence: between {Math.round(lift.ci95[0] * 100)} and{' '}
+                  {Math.round(lift.ci95[1] * 100)} points.{' '}
+                  {report.significant ? 'A real effect, not chance.' : 'Could still be chance.'}
                 </p>
               )}
-              <p className={report.significant ? 'text-emerald-700' : 'text-slate-500'}>
-                {report.insufficientData
-                  ? 'not enough data yet'
-                  : report.significant
-                    ? 'significant'
-                    : 'not significant'}
+              <p>
+                That is about{' '}
+                <span className="font-semibold">
+                  {money(report.revenue.incrementalMinor, report.revenue.currency, { whole: true })}{' '}
+                  in extra sales
+                </span>
+                , for{' '}
+                {money(report.revenue.feesBilledMinor, report.revenue.currency, { whole: true })} in
+                fees.
               </p>
             </div>
-            <div>
-              <p className="text-slate-500">Incremental revenue</p>
-              <p className="text-lg font-semibold">
-                {money(report.revenue.incrementalMinor, report.revenue.currency)}
-              </p>
-              <p className="text-slate-500">
-                fees billed {money(report.revenue.feesBilledMinor, report.revenue.currency)}
-              </p>
-            </div>
-          </div>
-        )}
-      </div>
+          )}
+        </section>
+      )}
 
-      <div className="rounded-xl bg-white p-5 shadow-sm ring-1 ring-slate-200 lg:col-span-3">
-        <h2 className="font-semibold">Credited orders</h2>
-        <table className="mt-3 w-full text-left text-sm">
-          <thead className="text-slate-500">
-            <tr>
-              <th className="py-1">Order</th>
-              <th>Status</th>
-              <th>Why</th>
-              <th>Order</th>
-              <th>Fee</th>
-              <th>Refunded fee</th>
-              <th>Shopify tag</th>
-            </tr>
-          </thead>
-          <tbody>
-            {credits.map((c) => (
-              <tr key={c.id} className="border-t border-slate-100">
-                <td className="py-1 font-mono">{c.orderExternalId}</td>
-                <td>{c.status}</td>
-                <td>
-                  {c.reasons.map((r) => (
-                    <span key={r} className="mr-1 rounded bg-slate-100 px-1.5 py-0.5 text-xs">
-                      {r}
-                    </span>
-                  ))}
-                </td>
-                <td>{money(c.orderAmountMinor, c.orderCurrency)}</td>
-                <td>{money(c.feeMinor, c.feeCurrency)}</td>
-                <td>{c.reversedFeeMinor ? money(c.reversedFeeMinor, c.feeCurrency) : '—'}</td>
-                <td>{c.taggedOnShopify ? 'revenue-os' : '—'}</td>
+      <section className="section">
+        <h2 className="section-title">Recent orders</h2>
+        <p className="mt-1 text-sm text-sage">
+          Ours means the shopper clicked our link, used our code or took our call, then bought
+          within 72 hours.
+        </p>
+        <div className="mt-4 overflow-x-auto">
+          <table className="data-table min-w-[560px]">
+            <thead>
+              <tr>
+                <th>Order</th>
+                <th>Order total</th>
+                <th>Why</th>
+                <th>Our fee</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </section>
+            </thead>
+            <tbody>
+              {shown.map((c) => (
+                <tr key={c.id}>
+                  <td>
+                    <span className="font-medium">{c.orderExternalId}</span>
+                    <span
+                      className={`pill ml-2 ${c.status === 'credited' ? '' : 'bg-white text-sage ring-1 ring-line'}`}
+                    >
+                      {STATUS[c.status] ?? c.status}
+                    </span>
+                  </td>
+                  <td className="tabular-nums">{money(c.orderAmountMinor, c.orderCurrency)}</td>
+                  <td className="text-sage">
+                    {c.reasons.map((r) => REASON[r] ?? r).join(', ') || '—'}
+                  </td>
+                  <td className="tabular-nums">
+                    {money(c.feeMinor, c.feeCurrency)}
+                    {c.reversedFeeMinor > 0 && (
+                      <span className="ml-2 text-sm text-sage">
+                        {money(c.reversedFeeMinor, c.feeCurrency)} refunded
+                      </span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {credits.length > PAGE && (
+          <button className="btn-quiet mt-4" onClick={() => setAll(!all)}>
+            {all ? 'Show fewer' : `Show all ${credits.length}`}
+          </button>
+        )}
+      </section>
+    </div>
   );
 }

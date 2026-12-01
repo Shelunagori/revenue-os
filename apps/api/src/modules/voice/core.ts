@@ -1,3 +1,4 @@
+import { useSimulated } from '../journeys/settings.js';
 import { sql } from 'kysely';
 import { withContext, type Db, type Tx } from '../../db/client.js';
 import type { Queue } from '../../queue/queue.js';
@@ -166,7 +167,7 @@ export async function placeAiCall(
       return null;
     }
     const settings = await getSettings(tx, job.tenantId);
-    const simulated = settings.simulatedMode || deps.env.SIMULATED_MODE_FORCE || !deps.voice.twilio;
+    const simulated = await useSimulated(tx, job.tenantId, settings, deps.env, deps.voice.twilio);
     await tx
       .updateTable('call_tasks')
       .set((eb) => ({ status: 'in_progress', attempts: eb('attempts', '+', 1), updated_at: now }))
@@ -457,10 +458,9 @@ export async function onSpeech(
           body,
           created_at: now,
           updated_at: now,
-          provider:
-            prep.settings.simulatedMode || deps.env.SIMULATED_MODE_FORCE || !deps.twilio
-              ? 'simulated'
-              : 'twilio',
+          provider: (await useSimulated(tx, tenantId, prep.settings, deps.env, deps.twilio))
+            ? 'simulated'
+            : 'twilio',
         })
         .onConflict((oc) => oc.constraint('outbound_messages_step_uniq').doNothing())
         .returning('id')

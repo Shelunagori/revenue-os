@@ -130,7 +130,18 @@ export async function evaluateCredit(
       .where('answered_by', '=', 'human')
       .where('answered_at', '<=', orderAt)
       .executeTakeFirst();
-    if (call) reasons.push('answered_call');
+    // a human closer who reached the customer is an answered call too (outcome recorded before the order)
+    const closer = call
+      ? null
+      : await tx
+          .selectFrom('call_tasks')
+          .select('id')
+          .where('journey_id', '=', c.journey_id)
+          .where('target', '=', 'human')
+          .where('outcome', 'in', ['reached_will_buy', 'reached_not_interested'])
+          .where('completed_at', '<=', orderAt)
+          .executeTakeFirst();
+    if (call || closer) reasons.push('answered_call');
     if (!reasons.length) return finish('not_credited');
 
     const settings = await tx
@@ -198,6 +209,7 @@ export async function evaluateCredit(
         order_currency: o.currency,
         fee_minor: fee,
         fee_currency: billing,
+        order_amount_billing_minor: converted,
         fee_entry_id: entryId,
         evaluated_at: now,
       })

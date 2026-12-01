@@ -7,6 +7,8 @@ export interface TenantsTable {
   name: string;
   slug: string;
   timezone: ColumnType<string, string | undefined, string>;
+  is_demo: ColumnType<boolean, boolean | undefined, boolean>;
+  seed_meta: ColumnType<unknown, string | null | undefined, string | null>;
   created_at: Timestamp;
 }
 
@@ -16,6 +18,7 @@ export interface UsersTable {
   email: string;
   password_hash: string;
   role: 'owner' | 'admin' | 'agent' | 'platform_admin';
+  is_demo: ColumnType<boolean, boolean | undefined, boolean>;
   created_at: Timestamp;
 }
 
@@ -387,6 +390,7 @@ export interface CreditsTable {
   order_currency: string | null;
   fee_minor: ColumnType<string | null, number | null | undefined, number | null>;
   fee_currency: string | null;
+  order_amount_billing_minor: ColumnType<string | null, number | null | undefined, number | null>;
   reversed_fee_minor: ColumnType<string, number | undefined, number>;
   fee_entry_id: string | null;
   shopify_tagged_at: Timestamp | null;

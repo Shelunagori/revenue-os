@@ -187,6 +187,19 @@ flowchart LR
 
 Ledger invariants (balanced entries, append-only, balance only via the posting trigger) live in Postgres (ADR-0027). The incrementality report compares treated vs holdout journeys intent-to-treat, with a Newcombe CI (ADR-0028).
 
+## Phase 6: demo, operator console, seed
+
+```mermaid
+flowchart LR
+  L[Landing: Try as merchant / Try as operator] -->|POST /auth/demo| A[demo session, JWT dm=true]
+  A --> M[Merchant app: Overview, Carts, Calls, Closers, Billing, Settings]
+  A --> O[Operator console]
+  M -. destructive settings .-> X[denyDemo 403]
+  O -->|reason| P1[(platform_merchants_overview: audited)]
+  O -->|reason| P2[(platform_merchant_detail: aggregates only, audited)]
+  O -->|reason| R[(demo_purge_tenant, demo tenants only, audited)] --> S[seed generator: same pure rules] --> V[verifySeed invariants]
+```
+
 ## Refresh rotation and reuse detection
 
 ```mermaid

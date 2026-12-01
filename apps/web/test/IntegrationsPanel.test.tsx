@@ -89,3 +89,22 @@ describe('IntegrationsPanel', () => {
     expect(screen.getByText(/will not be shown again/i)).toBeTruthy();
   });
 });
+
+describe('IntegrationsPanel ops', () => {
+  it('replays a failed event, and disables connecting in the demo account', async () => {
+    const f = route({
+      'POST /api/v1/ingestion/events/00000000-0000-0000-0000-000000000001/replay': () =>
+        json(202, { status: 'pending' }),
+    });
+    render(<IntegrationsPanel isDemo />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Replay' }));
+    await waitFor(() =>
+      expect(
+        f.mock.calls.some(([u, i]) => String(u).endsWith('/replay') && i?.method === 'POST'),
+      ).toBe(true),
+    );
+    expect(
+      (screen.getByRole('button', { name: /connect shopify/i }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+});

@@ -18,6 +18,10 @@ const PHONE_KEYS = new Set(['phone', 'phone_e164', 'sms', 'contact_phone']);
 export function maskPiiDeep(value: unknown, depth = 0): unknown {
   if (depth > 8 || value === null || typeof value !== 'object') return value;
   if (Array.isArray(value)) return value.map((v) => maskPiiDeep(v, depth + 1));
+  // Only plain objects are copied. Class instances (Fastify req/res, Errors, Dates,
+  // Buffers) pass through untouched so pino's serializers still see them.
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) return value;
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(value)) {
     if (typeof v === 'string' && EMAIL_KEYS.has(k)) out[k] = maskEmail(v);
@@ -37,4 +41,12 @@ export function normalizePhone(
     (defaultCountry ?? undefined) as CountryCode | undefined,
   );
   return p?.isValid() ? p.number : null;
+}
+
+/** Masks phone-like digit runs (raw or URL-encoded +) inside free text such as URLs. */
+export function maskPhonesInText(text: string): string {
+  return text.replace(/(%2B|\+|\s)?\d[\d-]{7,}\d/gi, (m) => {
+    const digits = m.replace(/\D/g, '');
+    return digits.length >= 9 ? `${digits.slice(0, 2)}*******${digits.slice(-3)}` : m;
+  });
 }

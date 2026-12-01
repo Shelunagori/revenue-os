@@ -11,6 +11,8 @@ declare module 'fastify' {
   interface FastifyInstance {
     authenticate: (req: FastifyRequest, reply: FastifyReply) => Promise<void>;
     requireRole: (...roles: Role[]) => (req: FastifyRequest, reply: FastifyReply) => Promise<void>;
+    /** Demo accounts are read-mostly: destructive settings are blocked. */
+    denyDemo: (req: FastifyRequest, reply: FastifyReply) => Promise<void>;
   }
 }
 
@@ -25,6 +27,10 @@ export default fp<{ tokens: TokenService }>(async (app, { tokens }) => {
     } catch {
       throw new AppError('UNAUTHORIZED', 'Invalid or expired access token');
     }
+  });
+
+  app.decorate('denyDemo', async (req: FastifyRequest) => {
+    if (req.auth?.isDemo) throw new AppError('FORBIDDEN', 'This is disabled in the demo account');
   });
 
   app.decorate(

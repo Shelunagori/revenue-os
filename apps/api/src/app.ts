@@ -13,8 +13,8 @@ import { authRoutes } from './modules/auth/routes.js';
 import { AuthService } from './modules/auth/service.js';
 import { TokenService } from './modules/auth/tokens.js';
 import { healthRoutes } from './modules/health/routes.js';
-import { platformRoutes } from './modules/platform/routes.js';
-import { maskPiiDeep } from './lib/pii.js';
+import { operatorRoutes, platformRoutes } from './modules/platform/routes.js';
+import { maskPhonesInText, maskPiiDeep } from './lib/pii.js';
 import { sweepStuckEvents } from './modules/ingestion/inbox.js';
 import { processEvent } from './modules/ingestion/processor.js';
 import { ingestionApiRoutes, webhookRoutes } from './modules/ingestion/routes.js';
@@ -34,6 +34,8 @@ import { voiceApiRoutes } from './modules/voice/routes.js';
 import { billingRoutes, linkRoutes } from './modules/billing/routes.js';
 import { BILLING_QUEUES, evaluateCredit, tagCreditedOrder } from './modules/billing/credits.js';
 import { refreshFx } from './modules/billing/fx-store.js';
+import { overviewRoutes } from './modules/overview/routes.js';
+import { retryWebhookRegistration } from './modules/shopify/retry.js';
 
 export interface AppDeps {
   queue?: Queue;
@@ -56,6 +58,14 @@ export async function buildApp(env: Env, deps: AppDeps = {}): Promise<FastifyIns
     // PII never reaches log storage: email/phone fields are masked at any depth.
     formatters: {
       log: (obj: Record<string, unknown>) => maskPiiDeep(obj) as Record<string, unknown>,
+    },
+    serializers: {
+      // keep method/url/ids, but never a phone number from a query string
+      req: (req: { method?: string; url?: string; id?: string }) => ({
+        method: req.method,
+        url: maskPhonesInText(req.url ?? ''),
+        reqId: req.id,
+      }),
     },
   };
   const app = Fastify({
@@ -131,13 +141,16 @@ export async function buildApp(env: Env, deps: AppDeps = {}): Promise<FastifyIns
         ),
         refreshTtlDays: env.REFRESH_TOKEN_TTL_DAYS,
         authRateLimit: env.RATE_LIMIT_AUTH_PER_MIN,
+        demoEnabled: env.DEMO_LOGIN_ENABLED,
       });
       await v1.register(platformRoutes, { prefix: '/platform', db });
+      await v1.register(operatorRoutes, { prefix: '/platform', db, env, clock });
       await v1.register(integrationRoutes, { prefix: '/integrations', db, env, shopify });
-      await v1.register(ingestionApiRoutes, { prefix: '/ingestion', db });
+      await v1.register(ingestionApiRoutes, { prefix: '/ingestion', db, queue });
       await v1.register(journeyRoutes, { db, queue, deps: journeyDeps, clock });
       await v1.register(voiceApiRoutes, { db, queue, deps: journeyDeps, clock });
       await v1.register(billingRoutes, { db, deps: journeyDeps, clock });
+      await v1.register(overviewRoutes, { db, clock });
     },
     { prefix: '/api/v1' },
   );
@@ -185,6 +198,10 @@ export async function buildApp(env: Env, deps: AppDeps = {}): Promise<FastifyIns
     // ECB publishes ~16:00 CET on working days; refresh shortly after and once at boot.
     await queue.schedule(BILLING_QUEUES.fx, '30 15 * * 1-5');
     await queue.enqueue(BILLING_QUEUES.fx, {}, { singletonKey: 'fx-boot' });
+    await queue.work('shopify.webhooks_retry', async () => {
+      await retryWebhookRegistration(db, journeyDeps);
+    });
+    await queue.schedule('shopify.webhooks_retry', '*/10 * * * *');
   }
   app.addHook('onClose', async () => queue.stop());
 

@@ -6,13 +6,13 @@ import { api, ApiError } from '../lib/api';
 import { streamJourneyEvents } from '../lib/stream';
 
 const STATUS: Record<string, string> = {
-  scheduled: 'bg-slate-100 text-slate-700',
-  active: 'bg-indigo-50 text-indigo-700',
+  scheduled: 'bg-mist text-slate-700',
+  active: 'bg-moss-soft text-pine',
   holdout: 'bg-amber-50 text-amber-700',
-  recovered: 'bg-emerald-50 text-emerald-700',
-  expired: 'bg-slate-100 text-slate-500',
-  opted_out: 'bg-red-50 text-red-700',
-  cancelled: 'bg-slate-100 text-slate-500',
+  recovered: 'bg-moss-soft text-moss',
+  expired: 'bg-mist text-sage',
+  opted_out: 'bg-amber-soft text-alert',
+  cancelled: 'bg-mist text-sage',
 };
 
 const money = (minor: number | null, currency: string | null) =>
@@ -36,18 +36,28 @@ export function JourneysPanel() {
     load().catch(() => undefined);
   }, [load]);
 
-  // Live: any new event refreshes the list; events for the open journey are appended.
+  // Live: events for the open journey are appended; the list reloads at most every 3 s.
   useEffect(() => {
     const ctrl = new AbortController();
+    let pending: ReturnType<typeof setTimeout> | null = null;
+    const reloadSoon = () => {
+      pending ??= setTimeout(() => {
+        pending = null;
+        load().catch(() => undefined);
+      }, 3000);
+    };
     void streamJourneyEvents((e) => {
       setEvents((prev) =>
         prev.length && prev[0]!.journeyId === e.journeyId && !prev.some((p) => p.id === e.id)
           ? [...prev, e]
           : prev,
       );
-      load().catch(() => undefined);
+      reloadSoon();
     }, ctrl.signal);
-    return () => ctrl.abort();
+    return () => {
+      ctrl.abort();
+      if (pending) clearTimeout(pending);
+    };
   }, [load]);
 
   async function open(id: string) {
@@ -82,10 +92,10 @@ export function JourneysPanel() {
 
   return (
     <section className="mt-10 grid gap-6 lg:grid-cols-3">
-      <div className="rounded-xl bg-white p-5 shadow-sm ring-1 ring-slate-200 lg:col-span-2">
-        <h2 className="font-semibold">Recovery journeys</h2>
+      <div className="lg:col-span-2">
+        <h2 className="section-title">Recovery journeys</h2>
         <table className="mt-3 w-full text-left text-sm">
-          <thead className="text-slate-500">
+          <thead className="text-sage">
             <tr>
               <th className="py-1">Checkout</th>
               <th>Phone</th>
@@ -98,7 +108,7 @@ export function JourneysPanel() {
             {list.map((j) => (
               <tr
                 key={j.id}
-                className={`cursor-pointer border-t border-slate-100 ${selected === j.id ? 'bg-indigo-50/50' : ''}`}
+                className={`cursor-pointer border-t border-line ${selected === j.id ? 'bg-moss-soft' : ''}`}
                 onClick={() => open(j.id)}
               >
                 <td className="py-1 font-mono">{j.checkout.externalId}</td>
@@ -109,7 +119,7 @@ export function JourneysPanel() {
                     {j.isHoldout ? 'holdout' : j.status}
                   </span>
                 </td>
-                <td className="text-slate-500">
+                <td className="text-sage">
                   {j.nextStep
                     ? `${j.nextStep} ${j.nextStepAt ? new Date(j.nextStepAt).toLocaleString() : ''}`
                     : '—'}
@@ -120,34 +130,31 @@ export function JourneysPanel() {
         </table>
       </div>
 
-      <div className="rounded-xl bg-white p-5 shadow-sm ring-1 ring-slate-200">
-        <h2 className="font-semibold">Timeline</h2>
-        {!selected && <p className="mt-3 text-sm text-slate-500">Select a journey.</p>}
+      <div>
+        <h2 className="section-title">Timeline</h2>
+        {!selected && <p className="mt-3 text-sm text-sage">Select a journey.</p>}
         <ol className="mt-3 space-y-1 text-sm">
           {events.map((e) => (
             <li key={e.id} className="flex justify-between gap-2">
               <span className="font-mono">{e.type}</span>
-              <span className="text-slate-500">{new Date(e.createdAt).toLocaleTimeString()}</span>
+              <span className="text-sage">{new Date(e.createdAt).toLocaleTimeString()}</span>
             </li>
           ))}
         </ol>
         {selected && (
-          <button
-            onClick={fastForward}
-            className="mt-4 rounded-lg border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-50"
-          >
+          <button onClick={fastForward} className="mt-4 btn-quiet">
             Fast-forward next step
           </button>
         )}
-        <form onSubmit={simulateReply} className="mt-4 space-y-2 border-t border-slate-100 pt-4">
-          <p className="text-xs font-medium uppercase text-slate-500">Simulator</p>
+        <form onSubmit={simulateReply} className="mt-4 space-y-2 border-t border-line pt-4">
+          <p className="text-xs font-medium uppercase text-sage">Simulator</p>
           <label className="block text-sm">
             Customer phone
             <input
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
               placeholder="+4915112345678"
-              className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1"
+              className="mt-1 w-full rounded-lg border border-line px-2 py-1"
             />
           </label>
           <label className="block text-sm">
@@ -156,14 +163,12 @@ export function JourneysPanel() {
               value={reply}
               onChange={(e) => setReply(e.target.value)}
               placeholder="STOP / can I talk to a person?"
-              className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1"
+              className="mt-1 w-full rounded-lg border border-line px-2 py-1"
             />
           </label>
-          <button className="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-500">
-            Send reply
-          </button>
+          <button className="btn-primary">Send reply</button>
         </form>
-        {notice && <p className="mt-3 rounded bg-slate-50 p-2 text-sm">{notice}</p>}
+        {notice && <p className="mt-3 rounded bg-mist p-2 text-sm">{notice}</p>}
       </div>
     </section>
   );

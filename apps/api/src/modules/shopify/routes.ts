@@ -79,37 +79,41 @@ export async function integrationRoutes(
 
   /* ------------------------- Shopify OAuth install ------------------------ */
 
-  app.post('/shopify/install', manage, async (req, reply): Promise<ShopifyInstallResponse> => {
-    if (!configured) throw new AppError('SERVICE_UNAVAILABLE', 'Shopify app is not configured');
-    const { shop } = parse(ShopifyInstallBody, req.body);
-    const nonce = randomBytes(32).toString('base64url');
-    await withContext(db, ctx(req), (tx) =>
-      tx
-        .insertInto('shopify_oauth_states')
-        .values({
-          nonce,
-          tenant_id: req.auth!.tenantId!,
-          user_id: req.auth!.userId,
-          shop_domain: shop,
-          expires_at: new Date(Date.now() + STATE_TTL_SEC * 1000),
-        })
-        .execute(),
-    );
-    // Lax (not Strict): the callback is a top-level redirect FROM Shopify.
-    reply.setCookie(STATE_COOKIE, nonce, {
-      httpOnly: true,
-      secure: true,
-      sameSite: 'lax',
-      path: STATE_PATH,
-      maxAge: STATE_TTL_SEC,
-    });
-    const url = new URL(`https://${shop}/admin/oauth/authorize`);
-    url.searchParams.set('client_id', env.SHOPIFY_API_KEY);
-    url.searchParams.set('scope', env.SHOPIFY_SCOPES);
-    url.searchParams.set('redirect_uri', `${env.APP_URL}${STATE_PATH}/callback`);
-    url.searchParams.set('state', nonce);
-    return { authorizeUrl: url.toString() };
-  });
+  app.post(
+    '/shopify/install',
+    { preHandler: [app.requireRole('owner', 'admin'), app.denyDemo] },
+    async (req, reply): Promise<ShopifyInstallResponse> => {
+      if (!configured) throw new AppError('SERVICE_UNAVAILABLE', 'Shopify app is not configured');
+      const { shop } = parse(ShopifyInstallBody, req.body);
+      const nonce = randomBytes(32).toString('base64url');
+      await withContext(db, ctx(req), (tx) =>
+        tx
+          .insertInto('shopify_oauth_states')
+          .values({
+            nonce,
+            tenant_id: req.auth!.tenantId!,
+            user_id: req.auth!.userId,
+            shop_domain: shop,
+            expires_at: new Date(Date.now() + STATE_TTL_SEC * 1000),
+          })
+          .execute(),
+      );
+      // Lax (not Strict): the callback is a top-level redirect FROM Shopify.
+      reply.setCookie(STATE_COOKIE, nonce, {
+        httpOnly: true,
+        secure: true,
+        sameSite: 'lax',
+        path: STATE_PATH,
+        maxAge: STATE_TTL_SEC,
+      });
+      const url = new URL(`https://${shop}/admin/oauth/authorize`);
+      url.searchParams.set('client_id', env.SHOPIFY_API_KEY);
+      url.searchParams.set('scope', env.SHOPIFY_SCOPES);
+      url.searchParams.set('redirect_uri', `${env.APP_URL}${STATE_PATH}/callback`);
+      url.searchParams.set('state', nonce);
+      return { authorizeUrl: url.toString() };
+    },
+  );
 
   app.get(
     '/shopify/callback',
@@ -234,10 +238,10 @@ export async function integrationRoutes(
     return { keyId, secret, label };
   });
 
-  app.post(
+  app.post<{ Params: { keyId: string } }>(
     '/webhook-keys/:keyId/revoke',
-    manage,
-    async (req: FastifyRequest<{ Params: { keyId: string } }>, reply) => {
+    { preHandler: [app.requireRole('owner', 'admin'), app.denyDemo] },
+    async (req, reply) => {
       const updated = await withContext(db, ctx(req), async (tx) => {
         const r = await tx
           .updateTable('webhook_keys')
