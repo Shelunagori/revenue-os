@@ -1,0 +1,40 @@
+# Revenue OS
+
+The platform layer for cart recovery at 1,000+ merchants: checkout ingestion, consent-aware SMS → AI voice → human orchestration, compliance (consent, STOP, quiet hours), and a double-entry prepaid wallet. It is a portfolio POC, built in phases. **Phase 1 (foundation) is done.**
+
+- Architecture: [docs/architecture.md](docs/architecture.md)
+- Decisions: [docs/adr/](docs/adr/) · [docs/decisions-log.md](docs/decisions-log.md) · [docs/pending.md](docs/pending.md)
+
+## Stack
+
+Turborepo + pnpm · Next.js 15 (Vercel) · Fastify 5 (Render) · Postgres 16 with Row-Level Security (Neon) · Kysely · Zod · Vitest. Zero budget, free tiers only.
+
+## Run locally
+
+```bash
+pnpm install
+pnpm db:up                                   # Postgres 16 on localhost:5433
+cp apps/api/.env.example apps/api/.env
+cp apps/web/.env.example apps/web/.env
+pnpm --filter @revenue-os/api db:bootstrap   # creates the RLS-bound app_user role
+pnpm db:migrate && pnpm db:seed
+pnpm dev                                     # web http://localhost:3000 · api http://localhost:4000
+```
+
+Demo login: `demo@revenue-os.dev` / `demo-password-123`.
+
+Tests (needs `pnpm db:up`): `pnpm test`. API coverage must stay ≥ 80%.
+
+## "Server is waking up"
+
+The API runs on Render's free tier, which sleeps after ~15 min idle. The first request then takes 30-60 s. Every page checks `/health`. If it doesn't answer within 2 s, a "Server is waking up, few seconds..." popup appears and closes itself once the API is up. To keep it warm during a review window, add a free [UptimeRobot](https://uptimerobot.com) HTTP monitor on `https://<your-api>.onrender.com/health` every 5 minutes.
+
+## Deploy (free tiers)
+
+- **Neon:** create a project. Use the **direct** URL as `DATABASE_URL_OWNER` and run `db:bootstrap`, `db:migrate`, `db:seed` once. Set the API's `DATABASE_URL` to the **pooled** URL with user `app_user`.
+- **Render:** web service, root `apps/api`, build `pnpm install && pnpm --filter @revenue-os/api... build`, start `node dist/server.js`. Env: see `apps/api/.env.example`, `TRUST_PROXY=true`, `CORS_ORIGINS=https://<web>.vercel.app`.
+- **Vercel:** root `apps/web`, env `API_URL=https://<api>.onrender.com`.
+
+## License
+
+MIT

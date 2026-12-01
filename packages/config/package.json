@@ -1,0 +1,21 @@
+{
+  "name": "@revenue-os/config",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "files": [
+    "*.json",
+    "*.js"
+  ],
+  "exports": {
+    "./tsconfig.base.json": "./tsconfig.base.json",
+    "./tsconfig.node.json": "./tsconfig.node.json",
+    "./tsconfig.next.json": "./tsconfig.next.json",
+    "./eslint": "./eslint.config.js"
+  },
+  "dependencies": {
+    "@eslint/js": "^9.16.0",
+    "typescript-eslint": "^8.18.0",
+    "globals": "^15.13.0"
+  }
+}

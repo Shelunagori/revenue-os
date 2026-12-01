@@ -1,0 +1,50 @@
+# CLAUDE.md: rules for every session on revenue-os
+
+Public portfolio POC for a Founding CTO application at iSellForYou (cart recovery for ecommerce: Shopify app that texts abandoned checkouts, AI voice "AISFY" + human closers, calls only with consent and 9:00-21:00 customer local time, prepaid wallet debited by their share of each credited order). This repo is the **platform layer** that scales that to 1,000+ merchants. Goal: show real engineering and system design, not just code.
+
+## Working rules (strict)
+
+- **Plan first.** No code until the user approves the plan for the phase.
+- **Unclear → ask.** Never decide silently. Small decisions taken alone go into `docs/decisions-log.md`, marked **(vetoable)**.
+- **Stop and ask only** for decisions that change scope, security, data model or cost.
+- **Never commit or push** unless explicitly asked. One commit per phase.
+- **Tests first:** failing test → code → run → fix → repeat.
+- **Out of scope:** report it, add it to `docs/pending.md`, do not fix it.
+- **End of phase:** stop and report what was built, test results by name, decisions taken, and pending additions. Then propose the next phase plan and wait.
+
+## Fixed decisions (see docs/adr/)
+
+- Turborepo + pnpm monorepo: `apps/web` (Next.js App Router), `apps/api` (Fastify, TS), `packages/shared` (Zod schemas + types), `packages/config`.
+- **Zero budget, free tiers only:** Vercel (web), Render free (api), Neon Postgres free, Twilio trial, Shopify Partner + dev store.
+- Queue: **pg-boss on Postgres**, worker inside the api process, using Neon's **DIRECT** connection (not pooled). ADR-0005 says when to move to Redis/BullMQ.
+- LLM: provider interface, `LLM_PROVIDER=groq|cloudflare|gemini` (default groq).
+- Auth: JWT access token (15 min, memory only) + rotating opaque refresh token in an httpOnly Secure SameSite=Strict cookie. Reuse revokes the family. argon2id.
+- Next.js rewrites proxy `/api/*` to Render, so the browser is always same-origin.
+- Security: Zod on every input (`.strict()`), rate limiting, helmet, CORS allowlist, **Postgres RLS** for tenant isolation, append-only audit log, secrets only in env, Shopify HMAC + Twilio signature verification on webhooks.
+- `GET /health`; web shows "Server is waking up, few seconds..." if /health takes > 2 s.
+- Demo login (`demo@revenue-os.dev`); big realistic seed in Phase 6.
+- Twilio trial → **simulated mode** runs the same flows with a fake provider, shown live in the UI.
+- Roles: `owner | admin | agent | platform_admin`. `platform_admin` has no tenant. Cross-tenant access only through explicit, audited `platform_*` DB functions.
+- Data: Kysely + plain-SQL migrations (node-pg-migrate). API coverage threshold 80%.
+
+## Engineering invariants
+
+- The API connects as `app_user` (not owner, not BYPASSRLS). Every tenant query goes through `withContext(db, {tenantId, userId}, fn)`.
+- **Every new tenant table:** `tenant_id` column + `ENABLE ROW LEVEL SECURITY` + policy + grants + an RLS test proving cross-tenant reads and writes fail.
+- New cross-tenant capability = a new `platform_*` SECURITY DEFINER function that re-checks the actor, requires a reason and audits. Never widen a policy.
+- API contracts live in `packages/shared` as Zod schemas. Server and client both import them.
+- Audit writes happen in the same transaction as the change (`lib/audit.ts`).
+- Money (Phase 5): integer minor units, double-entry, never floats.
+
+## Roadmap
+
+1. Foundation ✅ 2. Ingestion (Shopify + generic webhook, idempotency, out-of-order events) 3. Orchestration + compliance (SMS → AI voice → human, consent ledger, STOP, quiet hours) 4. Voice agent + human handoff 5. Double-entry wallet ledger + holdout-based incremental attribution 6. Dashboard UI + big seed 7. Proof: tests, k6 (incl. concurrent wallet race), README.
+
+## Commands
+
+```
+pnpm db:up                       # local Postgres 16 on :5433 (docker compose)
+pnpm --filter @revenue-os/api db:bootstrap && pnpm db:migrate && pnpm db:seed
+pnpm dev                         # web :3000, api :4000
+pnpm lint && pnpm typecheck && pnpm test
+```
