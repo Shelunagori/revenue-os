@@ -1,6 +1,6 @@
 # Revenue OS
 
-The platform layer for cart recovery at 1,000+ merchants: checkout ingestion, consent-aware SMS → AI voice → human orchestration, compliance (consent, STOP, quiet hours), and a double-entry prepaid wallet. It is a portfolio POC, built in phases. **Phase 1 (foundation) is done.**
+The platform layer for cart recovery at 1,000+ merchants: checkout ingestion, consent-aware SMS → AI voice → human orchestration, compliance (consent, STOP, quiet hours), and a double-entry prepaid wallet. It is a portfolio POC, built in phases. **Phases 1 (foundation) and 2 (ingestion) are done.**
 
 - Architecture: [docs/architecture.md](docs/architecture.md)
 - Decisions: [docs/adr/](docs/adr/) · [docs/decisions-log.md](docs/decisions-log.md) · [docs/pending.md](docs/pending.md)
@@ -24,6 +24,15 @@ pnpm dev                                     # web http://localhost:3000 · api 
 Demo login: `demo@revenue-os.dev` / `demo-password-123`.
 
 Tests (needs `pnpm db:up`): `pnpm test`. API coverage must stay ≥ 80%.
+
+## Connect a Shopify dev store
+
+1. In the Partner dashboard, create an app and copy its client id/secret into `SHOPIFY_API_KEY` / `SHOPIFY_API_SECRET`. Request **protected customer data** access (email, phone).
+2. Fill in the URLs in `apps/api/shopify.app.toml` (redirect: `<APP_URL>/api/v1/integrations/shopify/callback`, compliance webhooks: `<WEBHOOK_BASE_URL>/webhooks/shopify`) and `shopify app deploy`, or mirror them in the dashboard.
+3. Locally, expose the API for webhooks, e.g. `cloudflared tunnel --url http://localhost:4000`, and set `WEBHOOK_BASE_URL` to the tunnel URL.
+4. Dashboard → _Shopify_ → enter `your-dev-store.myshopify.com` → **Connect Shopify**.
+
+Non-Shopify stores: see [docs/generic-webhook.md](docs/generic-webhook.md).
 
 ## "Server is waking up"
 

@@ -1,12 +1,14 @@
 'use client';
 
-import { useRouter } from 'next/navigation';
-import { useEffect } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { Suspense, useEffect } from 'react';
+import { IntegrationsPanel } from '../../components/IntegrationsPanel';
 import { useAuth } from '../../lib/auth';
 
-export default function DashboardPage() {
+function Dashboard() {
   const { status, me, logout } = useAuth();
   const router = useRouter();
+  const params = useSearchParams();
 
   useEffect(() => {
     if (status === 'anonymous') router.replace('/login');
@@ -43,7 +45,26 @@ export default function DashboardPage() {
           </div>
         ))}
       </section>
+      {params.get('shopify') === 'connected' && (
+        <p className="mt-6 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">
+          Shopify store connected.
+        </p>
+      )}
+      {params.get('shopify') === 'error' && (
+        <p className="mt-6 rounded-lg bg-red-50 p-3 text-sm text-red-800">
+          Shopify connection failed ({params.get('reason') ?? 'unknown'}).
+        </p>
+      )}
+      {me.user.role !== 'platform_admin' && <IntegrationsPanel />}
       <p className="mt-8 text-sm text-slate-500">Dashboard metrics arrive in Phase 6.</p>
     </main>
+  );
+}
+
+export default function DashboardPage() {
+  return (
+    <Suspense>
+      <Dashboard />
+    </Suspense>
   );
 }

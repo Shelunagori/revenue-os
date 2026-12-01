@@ -12,6 +12,8 @@ pg-boss on the same Neon Postgres. The worker runs inside the API process.
 
 **pg-boss must use Neon's DIRECT connection string, not the pooled (PgBouncer) one.** pg-boss relies on session features (`LISTEN/NOTIFY`, advisory locks, long-lived sessions) that PgBouncer transaction pooling breaks. The API's request traffic stays on the pooled endpoint (`DATABASE_URL`). The worker gets its own small direct pool (`QUEUE_DATABASE_URL`, max ~3 connections) to stay within Neon's direct-connection limit.
 
+**Least privilege:** pg-boss connects as a dedicated `queue_user` role. That role owns the `pgboss` schema (created by migration 0003; pg-boss runs with `createSchema: false`) and has **no** privileges on `public`: no table reads, no definer functions, no CREATE. It is not superuser, CREATEDB, CREATEROLE or BYPASSRLS. Tests assert it cannot read any tenant table. Business writes from jobs still go through `app_user` with the tenant context, so RLS applies in the worker too.
+
 Bonus: jobs can be enqueued in the same transaction as the business write (transactional outbox for free).
 
 ## When we move to Redis/BullMQ

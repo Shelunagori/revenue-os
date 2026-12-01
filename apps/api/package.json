@@ -8,7 +8,7 @@
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/server.js",
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit -p tsconfig.build.json && tsc --noEmit",
     "test": "vitest run --coverage",
     "db:bootstrap": "tsx --env-file-if-exists=.env src/db/bootstrap.ts",
     "db:migrate": "tsx --env-file-if-exists=.env src/db/migrate.ts",
@@ -26,8 +26,11 @@
     "fastify-plugin": "^6.0.1",
     "jose": "^6.2.18",
     "kysely": "^0.29.9",
+    "libphonenumber-js": "^1.13.17",
     "node-pg-migrate": "^9.0.0",
     "pg": "^8.23.1",
+    "pg-boss": "^12.40.0",
+    "pino": "^10.4.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {

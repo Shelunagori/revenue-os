@@ -9,7 +9,15 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       include: ['src/**/*.ts'],
-      exclude: ['src/server.ts', 'src/db/seed.ts', 'src/scripts/**', 'src/db/types.ts'],
+      exclude: [
+        'src/server.ts',
+        'src/db/seed.ts',
+        'src/scripts/**',
+        'src/db/types.ts',
+        // exercised by test/global-setup.ts, which runs outside the coverage process
+        'src/db/bootstrap.ts',
+        'src/db/migrate.ts',
+      ],
       thresholds: { lines: 80, functions: 80, branches: 80, statements: 80 },
     },
   },

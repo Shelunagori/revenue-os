@@ -14,3 +14,18 @@ Things noticed during a phase but deliberately not done. Each item names the pha
 - **Session listing / "log out everywhere"** UI. Phase 6.
 - **JWT secret rotation** (`kid` + two active keys). Phase 7.
 - **zod 4 deprecations:** `z.string().email()` still works but is deprecated in favor of `z.email()`. Cosmetic.
+
+## From Phase 2
+
+- **Shopify install from the Shopify admin / App Store** (no tenant yet): embedded app + session-token exchange + "link to existing merchant" flow. Phase 6.
+- **Retry webhook registration** for shops with `webhooks_registered=false` (pg-boss job with backoff). Phase 3.
+- **Expiring offline access tokens** (Shopify's newer token model with refresh). Before production.
+- **Customer data export** for `customers/data_request`: generate a JSON export and notify the merchant (we only record the request and counts now). Phase 6.
+- **Inbox payload retention:** purge or trim `webhook_events.payload` after N days (PII minimization). Phase 3.
+- **Replay failed events** from the UI/API (reset `failed` → `pending`). Phase 6.
+- **Webhook key rotation** with overlap (two active secrets). Phase 7.
+- **Encryption key rotation** (`v2:` ciphertexts, lazy re-encrypt). Path in ADR-0018.
+- **Abandonment detection** for Shopify checkouts (`open` → `abandoned` after N minutes without an order). This is the trigger for Phase 3 orchestration.
+- **Multi-currency presentment:** we store the presentment currency/total. Shop-currency totals for reporting are not stored yet. Phase 5.
+- **Generic customers without id** are keyed by email or phone, so the same person with two different emails becomes two customers. Identity resolution is later.
+- **Real dev-store run:** the OAuth flow is built and contract-tested with a fake Shopify. Running it end to end needs your Partner app credentials + a public tunnel for webhooks (README steps).

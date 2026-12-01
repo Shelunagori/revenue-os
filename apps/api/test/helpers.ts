@@ -2,11 +2,17 @@ import pg from 'pg';
 import argon2 from 'argon2';
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
-import { buildApp } from '../src/app.js';
+import { buildApp, type AppDeps } from '../src/app.js';
+import { createDb, type Db } from '../src/db/client.js';
+import { processEvent } from '../src/modules/ingestion/processor.js';
+import type { Queue } from '../src/queue/queue.js';
 import { loadEnv, type Env } from '../src/env.js';
 import { APP_URL, OWNER_URL } from './db-urls.js';
 
 export const JWT_SECRET = 'test-secret-test-secret-test-secret-123';
+export const ENCRYPTION_KEY = Buffer.alloc(32, 7).toString('base64');
+export const SHOPIFY_API_KEY = 'test_client_id';
+export const SHOPIFY_API_SECRET = 'shpss_test_app_secret';
 
 export function testEnv(overrides: Partial<Record<string, string>> = {}): Env {
   return loadEnv({
@@ -17,14 +23,21 @@ export function testEnv(overrides: Partial<Record<string, string>> = {}): Env {
     LOG_LEVEL: 'silent',
     RATE_LIMIT_AUTH_PER_MIN: '1000',
     RATE_LIMIT_GLOBAL_PER_MIN: '10000',
+    ENCRYPTION_KEY,
+    SHOPIFY_API_KEY,
+    SHOPIFY_API_SECRET,
+    APP_URL: 'http://localhost:3000',
+    WEBHOOK_BASE_URL: 'https://api.test',
+    WORKER_ENABLED: 'false',
     ...overrides,
   });
 }
 
 export async function makeApp(
   overrides: Partial<Record<string, string>> = {},
+  deps: AppDeps = {},
 ): Promise<FastifyInstance> {
-  const app = await buildApp(testEnv(overrides));
+  const app = await buildApp(testEnv(overrides), { queue: new RecordingQueue(), ...deps });
   await app.ready();
   return app;
 }
@@ -42,7 +55,9 @@ export function appClient(): pg.Client {
 export async function resetDb(): Promise<void> {
   const c = ownerClient();
   await c.connect();
-  await c.query('TRUNCATE audit_log, refresh_tokens, users, tenants RESTART IDENTITY CASCADE');
+  await c.query(
+    'TRUNCATE privacy_requests, orders, checkouts, customers, webhook_events, webhook_keys, shopify_oauth_states, shopify_shops, audit_log, refresh_tokens, users, tenants RESTART IDENTITY CASCADE',
+  );
   await c.end();
 }
 
@@ -87,4 +102,59 @@ export async function register(
     payload: { tenantName, email, password: 'correct-horse-9' },
   });
   return { res, body: res.json(), cookie: cookieFrom(res) };
+}
+
+/** Queue double: records jobs so tests can drain them deterministically. */
+export class RecordingQueue implements Queue {
+  jobs: { name: string; data: Record<string, unknown>; singletonKey?: string }[] = [];
+  async start() {}
+  async stop() {}
+  async enqueue(name: string, data: Record<string, unknown>, opts: { singletonKey?: string } = {}) {
+    if (
+      opts.singletonKey &&
+      this.jobs.some((j) => j.name === name && j.singletonKey === opts.singletonKey)
+    )
+      return;
+    this.jobs.push({ name, data, singletonKey: opts.singletonKey });
+  }
+  async work() {}
+  async schedule() {}
+}
+
+let sharedDb: Db | undefined;
+export function testDb(): Db {
+  sharedDb ??= createDb(APP_URL, 5);
+  return sharedDb;
+}
+
+/** Runs every queued ingest job through the real processor, in FIFO order. */
+export async function drain(queue: RecordingQueue): Promise<void> {
+  while (queue.jobs.length) {
+    const job = queue.jobs.shift()!;
+    if (job.name === 'ingest.process') {
+      await processEvent(testDb(), job.data as { eventId: string; tenantId: string }).catch(
+        () => undefined,
+      );
+    }
+  }
+}
+
+export async function ownerQuery<T extends pg.QueryResultRow = pg.QueryResultRow>(
+  q: string,
+  params: unknown[] = [],
+) {
+  const c = ownerClient();
+  await c.connect();
+  try {
+    return await c.query<T>(q, params);
+  } finally {
+    await c.end();
+  }
+}
+
+export async function insertShop(tenantId: string, shop = 'acme.myshopify.com') {
+  await ownerQuery(
+    `INSERT INTO shopify_shops (tenant_id, shop_domain, access_token_enc, scopes, webhooks_registered) VALUES ($1, $2, 'v1:x:y:z', 'read_orders,read_customers', true)`,
+    [tenantId, shop],
+  );
 }

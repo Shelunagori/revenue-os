@@ -34,7 +34,11 @@ Public portfolio POC for a Founding CTO application at iSellForYou (cart recover
 - New cross-tenant capability = a new `platform_*` SECURITY DEFINER function that re-checks the actor, requires a reason and audits. Never widen a policy.
 - API contracts live in `packages/shared` as Zod schemas. Server and client both import them.
 - Audit writes happen in the same transaction as the change (`lib/audit.ts`).
-- Money (Phase 5): integer minor units, double-entry, never floats.
+- Money: integer minor units everywhere (`lib/money.ts`), never floats. Ledger (Phase 5) is double-entry.
+- Webhooks: verify the signature over the **raw body** before parsing; persist to the `webhook_events` inbox (idempotent), ack fast, process in the worker. Never put business logic in the request.
+- Upserts from external sources are **versioned** (`source_updated_at`, strictly newer wins); `completed` is terminal (ADR-0016).
+- PII (email/phone) never in logs or stored errors: use `lib/pii.ts`. Credentials (tokens, secrets) always encrypted with `lib/crypto.ts`.
+- External APIs behind ports (`ShopifyClient`, `Queue`) so tests use fakes.
 
 ## Roadmap
 

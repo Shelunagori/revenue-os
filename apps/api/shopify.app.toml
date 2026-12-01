@@ -1,0 +1,24 @@
+# Shopify app configuration (deploy with `shopify app deploy`, or mirror these
+# values in the Partner dashboard). Replace the placeholder URLs with yours.
+# client_id is public; the client secret lives only in SHOPIFY_API_SECRET.
+
+client_id = "REPLACE_WITH_SHOPIFY_API_KEY"
+name = "Revenue OS (dev)"
+application_url = "https://REPLACE-web.vercel.app/dashboard"
+embedded = false
+
+[access_scopes]
+# checkouts/* and orders/* webhooks need read_orders; customer contact needs read_customers
+# (plus "protected customer data" access approved in the Partner dashboard).
+scopes = "read_orders,read_customers"
+
+[auth]
+redirect_urls = ["https://REPLACE-web.vercel.app/api/v1/integrations/shopify/callback"]
+
+[webhooks]
+api_version = "2026-10"
+
+  # Mandatory GDPR / privacy topics: can only be declared here, not via the Admin API.
+  [[webhooks.subscriptions]]
+  compliance_topics = ["customers/data_request", "customers/redact", "shop/redact"]
+  uri = "https://REPLACE-api.onrender.com/webhooks/shopify"

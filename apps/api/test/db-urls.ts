@@ -8,3 +8,7 @@ export const OWNER_URL =
 export const APP_PASSWORD = process.env.TEST_APP_DB_PASSWORD ?? 'app_user_dev_pw';
 export const APP_URL =
   process.env.TEST_DATABASE_URL ?? `postgres://app_user:${APP_PASSWORD}@${host}/${TEST_DB}`;
+export const QUEUE_PASSWORD = process.env.TEST_QUEUE_DB_PASSWORD ?? 'queue_user_dev_pw';
+export const QUEUE_URL =
+  process.env.TEST_QUEUE_DATABASE_URL ??
+  `postgres://queue_user:${QUEUE_PASSWORD}@${host}/${TEST_DB}`;

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { DestinationStream } from 'pino';
 import Fastify, { type FastifyInstance } from 'fastify';
 import cookie from '@fastify/cookie';
 import cors from '@fastify/cors';
@@ -13,19 +14,48 @@ import { AuthService } from './modules/auth/service.js';
 import { TokenService } from './modules/auth/tokens.js';
 import { healthRoutes } from './modules/health/routes.js';
 import { platformRoutes } from './modules/platform/routes.js';
+import { maskPiiDeep } from './lib/pii.js';
+import { sweepStuckEvents } from './modules/ingestion/inbox.js';
+import { processEvent } from './modules/ingestion/processor.js';
+import { ingestionApiRoutes, webhookRoutes } from './modules/ingestion/routes.js';
+import { HttpShopifyClient, type ShopifyClient } from './modules/shopify/client.js';
+import { integrationRoutes } from './modules/shopify/routes.js';
+import { DisabledQueue, PgBossQueue, QUEUES, type Queue } from './queue/queue.js';
 
-export async function buildApp(env: Env): Promise<FastifyInstance> {
-  const app = Fastify({
-    logger: {
-      level: env.LOG_LEVEL,
-      redact: ['req.headers.authorization', 'req.headers.cookie', 'res.headers["set-cookie"]'],
+export interface AppDeps {
+  queue?: Queue;
+  shopify?: ShopifyClient;
+  logStream?: DestinationStream;
+}
+
+export async function buildApp(env: Env, deps: AppDeps = {}): Promise<FastifyInstance> {
+  const loggerOptions = {
+    level: env.LOG_LEVEL,
+    redact: [
+      'req.headers.authorization',
+      'req.headers.cookie',
+      'res.headers["set-cookie"]',
+      'req.headers["x-shopify-hmac-sha256"]',
+    ],
+    // PII never reaches log storage: email/phone fields are masked at any depth.
+    formatters: {
+      log: (obj: Record<string, unknown>) => maskPiiDeep(obj) as Record<string, unknown>,
     },
+  };
+  const app = Fastify({
+    logger: deps.logStream ? { ...loggerOptions, stream: deps.logStream } : loggerOptions,
     genReqId: () => randomUUID(),
     trustProxy: env.TRUST_PROXY,
     bodyLimit: 64 * 1024,
   });
 
   const db = createDb(env.DATABASE_URL);
+  const queue: Queue =
+    deps.queue ??
+    (env.QUEUE_DATABASE_URL ? new PgBossQueue(env.QUEUE_DATABASE_URL) : new DisabledQueue());
+  const shopify =
+    deps.shopify ??
+    new HttpShopifyClient(env.SHOPIFY_API_KEY, env.SHOPIFY_API_SECRET, env.SHOPIFY_API_VERSION);
   app.addHook('onClose', async () => db.destroy());
   app.addHook('onSend', async (req, reply) => {
     reply.header('x-request-id', req.id);
@@ -64,9 +94,24 @@ export async function buildApp(env: Env): Promise<FastifyInstance> {
         authRateLimit: env.RATE_LIMIT_AUTH_PER_MIN,
       });
       await v1.register(platformRoutes, { prefix: '/platform', db });
+      await v1.register(integrationRoutes, { prefix: '/integrations', db, env, shopify });
+      await v1.register(ingestionApiRoutes, { prefix: '/ingestion', db });
     },
     { prefix: '/api/v1' },
   );
+  await app.register(webhookRoutes, { prefix: '/webhooks', db, env, queue });
+
+  // The worker lives in this process (Render free has no background workers).
+  if (env.WORKER_ENABLED) {
+    await queue.work(QUEUES.ingestProcess, (data) =>
+      processEvent(db, data as { eventId: string; tenantId: string }),
+    );
+    await queue.work(QUEUES.ingestSweep, async () => {
+      await sweepStuckEvents(db, queue);
+    });
+    await queue.schedule(QUEUES.ingestSweep, '* * * * *');
+  }
+  app.addHook('onClose', async () => queue.stop());
 
   return app;
 }

@@ -26,6 +26,28 @@ export const EnvSchema = z.object({
   TRUST_PROXY: bool.default(false),
   RATE_LIMIT_GLOBAL_PER_MIN: z.coerce.number().int().positive().default(300),
   RATE_LIMIT_AUTH_PER_MIN: z.coerce.number().int().positive().default(10),
+  // AES-256-GCM key (base64, 32 bytes) for Shopify access tokens + webhook secrets.
+  ENCRYPTION_KEY: z
+    .string()
+    .refine(
+      (k) => Buffer.from(k, 'base64').length === 32,
+      'ENCRYPTION_KEY must be 32 bytes base64',
+    ),
+  // Shopify app credentials (Partner dashboard). Empty = Shopify features disabled.
+  SHOPIFY_API_KEY: z.string().default(''),
+  SHOPIFY_API_SECRET: z.string().default(''),
+  SHOPIFY_SCOPES: z.string().default('read_orders,read_customers'),
+  SHOPIFY_API_VERSION: z
+    .string()
+    .regex(/^\d{4}-\d{2}$/)
+    .default('2026-10'),
+  // Public web origin (OAuth redirect_uri + post-install redirect go through the Next proxy).
+  APP_URL: z.string().url().default('http://localhost:3000'),
+  // Public API origin Shopify should POST webhooks to (Render URL, not via Vercel).
+  WEBHOOK_BASE_URL: z.string().url().default('http://localhost:4000'),
+  // pg-boss: Neon DIRECT (non-pooled) connection. Unset = no worker (enqueue disabled).
+  QUEUE_DATABASE_URL: z.string().url().optional(),
+  WORKER_ENABLED: bool.default(true),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
 });
 export type Env = z.infer<typeof EnvSchema>;

@@ -57,6 +57,45 @@ flowchart TB
   PL --> F --> AU
 ```
 
+## Phase 2: ingestion
+
+```mermaid
+sequenceDiagram
+  participant S as Shopify / generic sender
+  participant API as Fastify /webhooks/*
+  participant DB as Postgres (app_user, RLS)
+  participant Q as pg-boss (direct conn)
+  participant W as Worker (same process)
+  S->>API: POST + HMAC over raw body
+  API->>API: verify signature (401 if bad)
+  API->>DB: definer lookup: shop domain / key id → tenant
+  API->>DB: INSERT webhook_events ON CONFLICT DO NOTHING
+  alt new event
+    API->>Q: enqueue ingest.process {eventId, tenantId}
+    API-->>S: 200 / 202 accepted
+  else duplicate
+    API-->>S: 200 duplicate
+  end
+  Q->>W: job
+  W->>DB: withContext(tenant): lock event, normalize, versioned upsert
+  W->>DB: status processed / ignored (or attempts+1, masked error)
+  Note over Q,W: retry with backoff; failed after 5 attempts
+  Note over Q: cron sweeper re-enqueues pending > 60 s
+```
+
+```mermaid
+flowchart LR
+  OWNER[Merchant owner] -->|POST install {shop}| API
+  API -->|state nonce + Lax cookie| OWNER
+  OWNER -->|authorize| SHOP[Shopify admin]
+  SHOP -->|redirect code+hmac+state| WEB[Next proxy] --> API
+  API -->|exchange code| SHOP
+  API -->|encrypted token| DB[(shopify_shops)]
+  API -->|webhookSubscriptionCreate| SHOP
+```
+
+Normalized model: `customers`, `checkouts` (open / abandoned / payment_declined / completed, terminal), `orders`, `privacy_requests`. Money is integer minor units. Ordering rules are in ADR-0016.
+
 ## Refresh rotation and reuse detection
 
 ```mermaid
@@ -74,7 +113,7 @@ sequenceDiagram
   API->>DB: UPDATE ... WHERE used_at IS NULL
   DB-->>API: 0 rows → reuse
   API->>DB: revoke whole family + audit auth.refresh_reuse_detected
-  API-->>X: 401
+  API-->>X: 401 (if > 10 s after rotation; within 10 s the same child is returned, ADR-0007)
   B->>API: POST /auth/refresh (RT2)
   API-->>B: 401 (family revoked) → log in again
 ```

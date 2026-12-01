@@ -1,5 +1,5 @@
 {
   "extends": "@revenue-os/config/tsconfig.node.json",
-  "compilerOptions": { "outDir": "dist", "rootDir": "." },
+  "compilerOptions": { "outDir": "dist", "rootDir": ".", "noUncheckedIndexedAccess": false },
   "include": ["src", "test", "vitest.config.ts"]
 }

@@ -87,6 +87,15 @@ describe('env validation', () => {
   it('throws on missing DATABASE_URL', () => {
     expect(() => loadEnv({ JWT_SECRET: 'x'.repeat(40) })).toThrow(/DATABASE_URL/);
   });
+  it('throws on an ENCRYPTION_KEY that is not 32 bytes', () => {
+    expect(() =>
+      loadEnv({
+        DATABASE_URL: 'postgres://a@b/c',
+        JWT_SECRET: 'x'.repeat(40),
+        ENCRYPTION_KEY: Buffer.alloc(16).toString('base64'),
+      }),
+    ).toThrow(/ENCRYPTION_KEY/);
+  });
   it('throws on short JWT_SECRET', () => {
     expect(() => loadEnv({ DATABASE_URL: 'postgres://a@b/c', JWT_SECRET: 'short' })).toThrow(
       /JWT_SECRET/,
@@ -96,6 +105,7 @@ describe('env validation', () => {
     const env = loadEnv({
       DATABASE_URL: 'postgres://a@b/c',
       JWT_SECRET: 'x'.repeat(40),
+      ENCRYPTION_KEY: Buffer.alloc(32).toString('base64'),
       CORS_ORIGINS: 'https://a.com, https://b.com',
     });
     expect(env.CORS_ORIGINS).toEqual(['https://a.com', 'https://b.com']);
