@@ -3,6 +3,7 @@
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect } from 'react';
 import { IntegrationsPanel } from '../../components/IntegrationsPanel';
+import { JourneysPanel } from '../../components/JourneysPanel';
 import { useAuth } from '../../lib/auth';
 
 function Dashboard() {
@@ -55,7 +56,12 @@ function Dashboard() {
           Shopify connection failed ({params.get('reason') ?? 'unknown'}).
         </p>
       )}
-      {me.user.role !== 'platform_admin' && <IntegrationsPanel />}
+      {me.user.role !== 'platform_admin' && (
+        <>
+          <JourneysPanel />
+          <IntegrationsPanel />
+        </>
+      )}
       <p className="mt-8 text-sm text-slate-500">Dashboard metrics arrive in Phase 6.</p>
     </main>
   );

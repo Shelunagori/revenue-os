@@ -1,6 +1,46 @@
 import { sql } from 'kysely';
 import type { Tx } from '../../db/client.js';
 import { normalizePhone } from '../../lib/pii.js';
+import { phoneHash } from '../compliance/consent.js';
+
+export interface PrivacyOptions {
+  /** Server-side pepper for the suppression hash (ADR-0023). */
+  piiPepper?: string;
+}
+
+/**
+ * Erase every trace of these phones for the tenant (ledger, messages, calls) via
+ * the redact_phone() definer function; opted-out phones survive only as
+ * HMAC-SHA256(pepper, phone) in suppression_list.
+ */
+async function redactPhones(
+  tx: Tx,
+  tenantId: string,
+  phones: Iterable<string>,
+  opts: PrivacyOptions,
+) {
+  if (!opts.piiPepper) throw new Error('PII_PEPPER is required for redaction');
+  const totals = {
+    suppressed: false,
+    consent_events: 0,
+    outbound_messages: 0,
+    inbound_messages: 0,
+    call_tasks: 0,
+  };
+  for (const phone of new Set(phones)) {
+    const { rows } = await sql<{ r: typeof totals }>`
+      SELECT redact_phone(${tenantId}::uuid, ${phone}, ${phoneHash(opts.piiPepper, phone)}) AS r`.execute(
+      tx,
+    );
+    const r = rows[0]!.r;
+    totals.suppressed ||= r.suppressed;
+    totals.consent_events += r.consent_events;
+    totals.outbound_messages += r.outbound_messages;
+    totals.inbound_messages += r.inbound_messages;
+    totals.call_tasks += r.call_tasks;
+  }
+  return totals;
+}
 
 /*
  * Shopify mandatory compliance webhooks (also our GDPR path). See ADR-0018.
@@ -63,7 +103,12 @@ export async function handleDataRequest(tx: Tx, tenantId: string, p: Json): Prom
     .execute();
 }
 
-export async function handleCustomerRedact(tx: Tx, tenantId: string, p: Json): Promise<void> {
+export async function handleCustomerRedact(
+  tx: Tx,
+  tenantId: string,
+  p: Json,
+  opts: PrivacyOptions = {},
+): Promise<void> {
   const customer = (p.customer ?? {}) as Json;
   const customerId = customer.id ? String(customer.id) : null;
   const email = customer.email ? String(customer.email).toLowerCase() : null;
@@ -75,6 +120,19 @@ export async function handleCustomerRedact(tx: Tx, tenantId: string, p: Json): P
     tx,
   );
   const internalId = internal.rows[0]?.id ?? null;
+
+  // Collect every phone tied to this customer BEFORE nulling the columns.
+  const linked = await sql<{ phone: string }>`
+    SELECT phone_e164 AS phone FROM checkouts WHERE tenant_id = ${tenantId} AND source = 'shopify' AND phone_e164 IS NOT NULL
+      AND (customer_id = ${internalId} OR email = ${email} OR phone_e164 = ${phone})
+    UNION
+    SELECT phone_e164 FROM orders WHERE tenant_id = ${tenantId} AND source = 'shopify' AND phone_e164 IS NOT NULL
+      AND (customer_id = ${internalId} OR email = ${email} OR phone_e164 = ${phone} OR external_id = ANY(${orderIds}::text[]))
+    UNION
+    SELECT phone_e164 FROM customers WHERE id = ${internalId} AND phone_e164 IS NOT NULL`.execute(
+    tx,
+  );
+  const phones = [...linked.rows.map((r) => r.phone), ...(phone ? [phone] : [])];
 
   const checkouts = await sql`
     UPDATE checkouts SET email = NULL, phone_e164 = NULL, recovery_url = NULL, customer_id = NULL, updated_at = now()
@@ -90,9 +148,10 @@ export async function handleCustomerRedact(tx: Tx, tenantId: string, p: Json): P
   const scrubbed = await scrubInbox(
     tx,
     tenantId,
-    [email, phone, customer.phone ? String(customer.phone) : null].filter(Boolean) as string[],
+    [email, ...phones, customer.phone ? String(customer.phone) : null].filter(Boolean) as string[],
     customerId,
   );
+  const erased = await redactPhones(tx, tenantId, phones, opts);
 
   await tx
     .insertInto('privacy_requests')
@@ -107,6 +166,7 @@ export async function handleCustomerRedact(tx: Tx, tenantId: string, p: Json): P
         checkouts_redacted: Number(checkouts.numAffectedRows ?? 0),
         orders_redacted: Number(orders.numAffectedRows ?? 0),
         events_scrubbed: scrubbed,
+        ...erased,
       }),
     })
     .execute();
@@ -117,8 +177,21 @@ export async function handleShopRedact(
   tenantId: string,
   eventId: string,
   p: Json,
+  opts: PrivacyOptions = {},
 ): Promise<void> {
   const shop = String(p.shop_domain ?? '');
+  const phones = await sql<{ phone: string }>`
+    SELECT phone_e164 AS phone FROM checkouts WHERE tenant_id = ${tenantId} AND source = 'shopify' AND phone_e164 IS NOT NULL
+    UNION SELECT phone_e164 FROM orders WHERE tenant_id = ${tenantId} AND source = 'shopify' AND phone_e164 IS NOT NULL
+    UNION SELECT phone_e164 FROM customers WHERE tenant_id = ${tenantId} AND source = 'shopify' AND phone_e164 IS NOT NULL`.execute(
+    tx,
+  );
+  const erased = await redactPhones(
+    tx,
+    tenantId,
+    phones.rows.map((r) => r.phone),
+    opts,
+  );
   const del = async (table: 'orders' | 'checkouts' | 'customers') =>
     Number(
       (
@@ -147,7 +220,7 @@ export async function handleShopRedact(
       subject: JSON.stringify({ shop_domain: shop }),
       status: 'completed',
       completed_at: new Date(),
-      result: JSON.stringify({ ...result, events: Number(events.numAffectedRows ?? 0) }),
+      result: JSON.stringify({ ...result, events: Number(events.numAffectedRows ?? 0), ...erased }),
     })
     .execute();
 }

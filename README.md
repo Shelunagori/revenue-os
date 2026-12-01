@@ -1,6 +1,6 @@
 # Revenue OS
 
-The platform layer for cart recovery at 1,000+ merchants: checkout ingestion, consent-aware SMS → AI voice → human orchestration, compliance (consent, STOP, quiet hours), and a double-entry prepaid wallet. It is a portfolio POC, built in phases. **Phases 1 (foundation) and 2 (ingestion) are done.**
+The platform layer for cart recovery at 1,000+ merchants: checkout ingestion, consent-aware SMS → AI voice → human orchestration, compliance (consent, STOP, quiet hours), and a double-entry prepaid wallet. It is a portfolio POC, built in phases. **Phases 1–3 (foundation, ingestion, orchestration + compliance) are done.**
 
 - Architecture: [docs/architecture.md](docs/architecture.md)
 - Decisions: [docs/adr/](docs/adr/) · [docs/decisions-log.md](docs/decisions-log.md) · [docs/pending.md](docs/pending.md)
@@ -33,6 +33,12 @@ Tests (needs `pnpm db:up`): `pnpm test`. API coverage must stay ≥ 80%.
 4. Dashboard → _Shopify_ → enter `your-dev-store.myshopify.com` → **Connect Shopify**.
 
 Non-Shopify stores: see [docs/generic-webhook.md](docs/generic-webhook.md).
+
+## Recovery journeys and simulated mode
+
+Every tenant starts in **simulated mode**: the real engine (consent ledger, quiet hours, holdout, outbox) runs end to end, but SMS go to a fake provider. Watch it on the dashboard's live timeline. Use **simulate customer reply** (try `STOP` or `can I talk to a person?`) and **fast-forward** to step through a 72 h journey in a minute.
+
+Real SMS: set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER`, and point the number's inbound webhook to `<WEBHOOK_BASE_URL>/webhooks/twilio/sms`. Disable Twilio Advanced Opt-Out (we send our own confirmations). Then turn off simulated mode in the journey settings. The trial only reaches verified numbers.
 
 ## "Server is waking up"
 

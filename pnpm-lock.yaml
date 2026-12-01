@@ -145,6 +145,9 @@ importers:
       argon2:
         specifier: ^0.45.2
         version: 0.45.2
+      countries-and-timezones:
+        specifier: ^3.11.0
+        version: 3.11.0
       fastify:
         specifier: ^5.12.8
         version: 5.12.8
@@ -1684,6 +1687,10 @@ packages:
   cookie@2.0.2:
     resolution: {integrity: sha512-SL0cVuEdETEp7pN0FuZb01toc3vnODEfVUCooxG1SJN0yIirh7JMb9X9bvfCFf0vzzbT68RdbKDHYTiWy7a7iw==}
     engines: {node: '>=22'}
+
+  countries-and-timezones@3.11.0:
+    resolution: {integrity: sha512-amqnHZJyuaFol6Z9gmyDb/D5cS6OSZUMfT6Ovj2HMmEBykHfwfA6dih59rulQ2kWynW7XeCAOzJr60hWL64Anw==}
+    engines: {node: '>=8.x', npm: '>=5.x'}
 
   cron-parser@5.10.6:
     resolution: {integrity: sha512-kpoxgQyveO1l29nw+FWdvmotyV7eOSzGHQpxiXOEZIDOjqO1iR6kfgJ0PVHTuV26uBemKq3ppzma7dHFAG7viw==}
@@ -4157,6 +4164,8 @@ snapshots:
   convert-source-map@2.0.0: {}
 
   cookie@2.0.2: {}
+
+  countries-and-timezones@3.11.0: {}
 
   cron-parser@5.10.6:
     dependencies:

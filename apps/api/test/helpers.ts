@@ -12,6 +12,7 @@ import { APP_URL, OWNER_URL } from './db-urls.js';
 export const JWT_SECRET = 'test-secret-test-secret-test-secret-123';
 export const ENCRYPTION_KEY = Buffer.alloc(32, 7).toString('base64');
 export const SHOPIFY_API_KEY = 'test_client_id';
+export const PII_PEPPER = 'test-pepper-test-pepper-test-pepper-0001';
 export const SHOPIFY_API_SECRET = 'shpss_test_app_secret';
 
 export function testEnv(overrides: Partial<Record<string, string>> = {}): Env {
@@ -24,6 +25,7 @@ export function testEnv(overrides: Partial<Record<string, string>> = {}): Env {
     RATE_LIMIT_AUTH_PER_MIN: '1000',
     RATE_LIMIT_GLOBAL_PER_MIN: '10000',
     ENCRYPTION_KEY,
+    PII_PEPPER,
     SHOPIFY_API_KEY,
     SHOPIFY_API_SECRET,
     APP_URL: 'http://localhost:3000',
@@ -56,7 +58,7 @@ export async function resetDb(): Promise<void> {
   const c = ownerClient();
   await c.connect();
   await c.query(
-    'TRUNCATE privacy_requests, orders, checkouts, customers, webhook_events, webhook_keys, shopify_oauth_states, shopify_shops, audit_log, refresh_tokens, users, tenants RESTART IDENTITY CASCADE',
+    'TRUNCATE suppression_list, consent_attestations, discount_codes, call_tasks, inbound_messages, outbound_messages, journey_events, recovery_journeys, consent_events, tenant_settings, privacy_requests, orders, checkouts, customers, webhook_events, webhook_keys, shopify_oauth_states, shopify_shops, audit_log, refresh_tokens, users, tenants RESTART IDENTITY CASCADE',
   );
   await c.end();
 }
@@ -132,9 +134,13 @@ export async function drain(queue: RecordingQueue): Promise<void> {
   while (queue.jobs.length) {
     const job = queue.jobs.shift()!;
     if (job.name === 'ingest.process') {
-      await processEvent(testDb(), job.data as { eventId: string; tenantId: string }).catch(
-        () => undefined,
-      );
+      // Fixed clock: fixtures are dated 2026-12-01, keep tests independent of wall time.
+      await processEvent(
+        testDb(),
+        job.data as { eventId: string; tenantId: string },
+        new Date('2026-12-01T10:01:00Z'),
+        { piiPepper: PII_PEPPER },
+      ).catch(() => undefined);
     }
   }
 }
@@ -156,5 +162,68 @@ export async function insertShop(tenantId: string, shop = 'acme.myshopify.com') 
   await ownerQuery(
     `INSERT INTO shopify_shops (tenant_id, shop_domain, access_token_enc, scopes, webhooks_registered) VALUES ($1, $2, 'v1:x:y:z', 'read_orders,read_customers', true)`,
     [tenantId, shop],
+  );
+}
+
+/* ----------------------------- Phase 3 helpers ----------------------------- */
+import type { JourneyDeps } from '../src/modules/journeys/deps.js';
+import { advanceJourney, tickJourneys } from '../src/modules/journeys/engine.js';
+import { sendMessage } from '../src/modules/messaging/send.js';
+import { SimulatedSmsProvider } from '../src/modules/messaging/providers.js';
+import type { ShopifyClient } from '../src/modules/shopify/client.js';
+
+export class FakeShopifyClient implements ShopifyClient {
+  discounts: { shop: string; code: string; percent: number; endsAt: string }[] = [];
+  async exchangeCode() {
+    return { accessToken: 'shpat_fake', scope: 'read_orders,read_customers,write_discounts' };
+  }
+  async registerWebhooks() {}
+  async createDiscountCode(
+    shop: string,
+    _token: string,
+    d: { code: string; percent: number; endsAt: string },
+  ) {
+    this.discounts.push({ shop, ...d });
+    return { id: `gid://shopify/DiscountCodeNode/${this.discounts.length}` };
+  }
+}
+
+export function testJourneyDeps(over: Partial<JourneyDeps> = {}): JourneyDeps {
+  return {
+    env: testEnv(),
+    shopify: new FakeShopifyClient(),
+    simulated: new SimulatedSmsProvider(),
+    twilio: null,
+    ...over,
+  };
+}
+
+/** One scheduler pass at `now`: tick, then run every advance/send job it produced. */
+export async function runJourneys(
+  queue: RecordingQueue,
+  now: Date,
+  deps: JourneyDeps = testJourneyDeps(),
+) {
+  await tickJourneys(testDb(), queue, now);
+  for (let guard = 0; guard < 100 && queue.jobs.length; guard++) {
+    const job = queue.jobs.shift()!;
+    if (job.name === 'journey.advance')
+      await advanceJourney(testDb(), queue, deps, job.data as never, now);
+    else if (job.name === 'message.send') await sendMessage(testDb(), deps, job.data as never, now);
+    else if (job.name === 'ingest.process')
+      await processEvent(testDb(), job.data as never, now, { piiPepper: PII_PEPPER });
+  }
+}
+
+export async function attest(
+  tenantId: string,
+  userId: string,
+  at: string,
+  action: 'attested' | 'withdrawn' = 'attested',
+) {
+  await ownerQuery(
+    `INSERT INTO consent_attestations (tenant_id, kind, action, statement_version, statement, actor_user_id, created_at)
+     VALUES ($1, 'voice_calls_incl_ai', $2, 'v1', 'test', $3, $4)`,
+    [tenantId, action, userId, at],
   );
 }

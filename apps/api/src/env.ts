@@ -33,10 +33,13 @@ export const EnvSchema = z.object({
       (k) => Buffer.from(k, 'base64').length === 32,
       'ENCRYPTION_KEY must be 32 bytes base64',
     ),
+  // Secret pepper for the suppression-list phone hash (HMAC-SHA256). Never rotate casually:
+  // existing hashes would stop matching. `openssl rand -base64 48`
+  PII_PEPPER: z.string().min(32, 'PII_PEPPER must be at least 32 chars'),
   // Shopify app credentials (Partner dashboard). Empty = Shopify features disabled.
   SHOPIFY_API_KEY: z.string().default(''),
   SHOPIFY_API_SECRET: z.string().default(''),
-  SHOPIFY_SCOPES: z.string().default('read_orders,read_customers'),
+  SHOPIFY_SCOPES: z.string().default('read_orders,read_customers,write_discounts'),
   SHOPIFY_API_VERSION: z
     .string()
     .regex(/^\d{4}-\d{2}$/)
@@ -48,6 +51,12 @@ export const EnvSchema = z.object({
   // pg-boss: Neon DIRECT (non-pooled) connection. Unset = no worker (enqueue disabled).
   QUEUE_DATABASE_URL: z.string().url().optional(),
   WORKER_ENABLED: bool.default(true),
+  // Twilio (trial is fine). Empty = every tenant runs in simulated mode.
+  TWILIO_ACCOUNT_SID: z.string().default(''),
+  TWILIO_AUTH_TOKEN: z.string().default(''),
+  TWILIO_FROM_NUMBER: z.string().default(''),
+  // Global kill switch: force simulated providers for every tenant.
+  SIMULATED_MODE_FORCE: bool.default(false),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
 });
 export type Env = z.infer<typeof EnvSchema>;

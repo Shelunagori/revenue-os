@@ -38,7 +38,12 @@ Public portfolio POC for a Founding CTO application at iSellForYou (cart recover
 - Webhooks: verify the signature over the **raw body** before parsing; persist to the `webhook_events` inbox (idempotent), ack fast, process in the worker. Never put business logic in the request.
 - Upserts from external sources are **versioned** (`source_updated_at`, strictly newer wins); `completed` is terminal (ADR-0016).
 - PII (email/phone) never in logs or stored errors: use `lib/pii.ts`. Credentials (tokens, secrets) always encrypted with `lib/crypto.ts`.
-- External APIs behind ports (`ShopifyClient`, `Queue`) so tests use fakes.
+- External APIs behind ports (`ShopifyClient`, `Queue`, `SmsProvider`) so tests use fakes.
+- **No contact without explicit per-channel consent**, always via `effectiveConsent()`: ledger (latest by `occurred_at`) + merchant voice attestation − suppression list and only 09:00–21:00 customer local time. Re-check both at send time.
+- Sends are at-most-once through `outbound_messages` (unique per journey+step). Never call a provider inside a DB transaction.
+- Time-dependent code takes `now` as a parameter; tests use fixed instants.
+- Holdout journeys are never contacted but are always tracked.
+- Redaction erases PII everywhere; only opted-out phones survive as HMAC(pepper, phone) in `suppression_list` (ADR-0023).
 
 ## Roadmap
 

@@ -18,14 +18,26 @@ Things noticed during a phase but deliberately not done. Each item names the pha
 ## From Phase 2
 
 - **Shopify install from the Shopify admin / App Store** (no tenant yet): embedded app + session-token exchange + "link to existing merchant" flow. Phase 6.
-- **Retry webhook registration** for shops with `webhooks_registered=false` (pg-boss job with backoff). Phase 3.
+- **Retry webhook registration** for shops with `webhooks_registered=false` (pg-boss job with backoff). Moved to Phase 6.
 - **Expiring offline access tokens** (Shopify's newer token model with refresh). Before production.
 - **Customer data export** for `customers/data_request`: generate a JSON export and notify the merchant (we only record the request and counts now). Phase 6.
-- **Inbox payload retention:** purge or trim `webhook_events.payload` after N days (PII minimization). Phase 3.
+- **Inbox payload retention:** purge or trim `webhook_events.payload` after N days (PII minimization). Moved to Phase 7.
 - **Replay failed events** from the UI/API (reset `failed` → `pending`). Phase 6.
 - **Webhook key rotation** with overlap (two active secrets). Phase 7.
 - **Encryption key rotation** (`v2:` ciphertexts, lazy re-encrypt). Path in ADR-0018.
-- **Abandonment detection** for Shopify checkouts (`open` → `abandoned` after N minutes without an order). This is the trigger for Phase 3 orchestration.
 - **Multi-currency presentment:** we store the presentment currency/total. Shop-currency totals for reporting are not stored yet. Phase 5.
 - **Generic customers without id** are keyed by email or phone, so the same person with two different emails becomes two customers. Identity resolution is later.
 - **Real dev-store run:** the OAuth flow is built and contract-tested with a fake Shopify. Running it end to end needs your Partner app credentials + a public tunnel for webhooks (README steps).
+
+## From Phase 3
+
+- **Shopify Checkout UI extension** for separate, explicit voice consent (today voice comes from the merchant attestation + SMS consent).
+- **Dedicated sender numbers per tenant** (or a Messaging Service with sender pool) instead of the shared trial number. Inbound routing then becomes exact.
+- **Generic-store discount redemption:** local codes are issued in SMS 2, but a generic merchant has no API to validate them at checkout yet (`GET /api/v1/discounts/:code` + webhook). Phase 6.
+- **Cart-value threshold currency:** `human_threshold_minor` is compared in the cart's currency. Multi-currency merchants need a converted comparison. Phase 5 (with shop-currency totals).
+- **Link click tracking** (short links in SMS) for attribution signals. Phase 5.
+- **Twilio Advanced Opt-Out** must be disabled on the messaging service (we send our own confirmations). Document in deploy steps.
+- **SSE through the Vercel rewrite:** works locally. Verify streaming isn't buffered on Vercel at deploy; the client already falls back by reconnecting every 2 s.
+- **Per-tenant contact frequency caps across journeys** (a customer with 3 abandoned carts gets 3 journeys). Add "one active journey per phone" or a daily cap. Phase 6.
+- **PII_PEPPER rotation** (dual-hash lookup during rotation); suppression is per tenant, so consider a platform-wide do-not-contact list.
+- **Attestation UI** in the dashboard (API only for now). Phase 6.

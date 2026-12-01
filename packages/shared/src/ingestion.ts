@@ -23,9 +23,23 @@ const Currency = z.string().regex(/^[A-Z]{3}$/, 'ISO 4217 uppercase');
 const AmountMinor = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const ExternalId = z.string().min(1).max(128);
 
+const ChannelConsent = z
+  .object({
+    granted: z.boolean(),
+    // When the customer gave/withdrew consent. Required: consent must be provable.
+    collected_at: z.string().datetime({ offset: true }),
+    source: z.string().max(100).optional(),
+  })
+  .strict();
+
+export const GenericConsent = z
+  .object({ sms: ChannelConsent.optional(), voice: ChannelConsent.optional() })
+  .strict();
+
 export const GenericCustomer = z
   .object({
     id: ExternalId.optional(),
+    consent: GenericConsent.optional(),
     email: z.string().trim().toLowerCase().email().max(254).optional(),
     phone: z.string().trim().max(32).optional(),
     first_name: z.string().trim().max(100).optional(),
@@ -33,9 +47,14 @@ export const GenericCustomer = z
       .string()
       .regex(/^[A-Z]{2}$/)
       .optional(),
+    province_code: z
+      .string()
+      .regex(/^[A-Z]{2,3}$/)
+      .optional(),
   })
   .strict()
-  .refine((c) => c.email || c.phone, { message: 'customer needs email or phone' });
+  .refine((c) => c.email || c.phone, { message: 'customer needs email or phone' })
+  .refine((c) => !c.consent || c.phone, { message: 'consent requires a phone', path: ['consent'] });
 
 const LineItem = z
   .object({
@@ -96,6 +115,7 @@ export const SaleEvent = z
         customer: GenericCustomer,
         currency: Currency,
         amount_minor: AmountMinor,
+        discount_code: z.string().max(64).optional(),
       })
       .strict(),
   })

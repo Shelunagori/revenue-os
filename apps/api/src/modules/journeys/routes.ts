@@ -1,0 +1,377 @@
+import { randomUUID } from 'node:crypto';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { z } from 'zod';
+import {
+  E164,
+  isOrderedSettings,
+  JourneySettings,
+  JourneySettingsUpdate,
+  JourneyStatus,
+  ManualConsentBody,
+  SimulateInboundBody,
+  VOICE_ATTESTATION_STATEMENTS,
+  VoiceAttestationBody,
+  type VoiceAttestationState,
+  type HumanQueueResponse,
+  type JourneyDetailResponse,
+  type JourneysResponse,
+  type JourneySummary,
+} from '@revenue-os/shared';
+import { withContext, type Db, type Tx } from '../../db/client.js';
+import { audit } from '../../lib/audit.js';
+import { AppError, parse } from '../../lib/errors.js';
+import { maskPhone } from '../../lib/pii.js';
+import type { Queue } from '../../queue/queue.js';
+import { activeAttestation, effectiveConsentState, recordConsent } from '../compliance/consent.js';
+import { handleInbound } from '../messaging/inbound.js';
+import type { JourneyDeps } from './deps.js';
+import { JOURNEY_QUEUES } from './engine.js';
+import { journeyEvent } from './events.js';
+import { getSettings, saveSettings } from './settings.js';
+
+interface Opts {
+  db: Db;
+  queue: Queue;
+  deps: JourneyDeps;
+}
+
+const iso = (d: Date | string | null) => (d ? new Date(d).toISOString() : null);
+
+async function summaries(
+  tx: Tx,
+  where: { id?: string; status?: string; limit: number },
+): Promise<JourneySummary[]> {
+  let q = tx
+    .selectFrom('recovery_journeys as j')
+    .innerJoin('checkouts as c', 'c.id', 'j.checkout_id')
+    .select([
+      'j.id',
+      'j.status',
+      'j.is_holdout',
+      'j.next_step',
+      'j.next_step_at',
+      'j.started_at',
+      'j.expires_at',
+      'c.external_id',
+      'c.source',
+      'c.total_minor',
+      'c.currency',
+      'c.phone_e164',
+    ])
+    .orderBy('j.created_at', 'desc')
+    .limit(where.limit);
+  if (where.id) q = q.where('j.id', '=', where.id);
+  if (where.status) q = q.where('j.status', '=', where.status as never);
+  return (await q.execute()).map((r) => ({
+    id: r.id,
+    status: r.status,
+    isHoldout: r.is_holdout,
+    nextStep: r.next_step,
+    nextStepAt: iso(r.next_step_at),
+    startedAt: iso(r.started_at)!,
+    expiresAt: iso(r.expires_at)!,
+    checkout: {
+      externalId: r.external_id,
+      source: r.source,
+      totalMinor: r.total_minor === null ? null : Number(r.total_minor),
+      currency: r.currency,
+      phoneMasked: r.phone_e164 ? maskPhone(r.phone_e164) : null,
+    },
+  }));
+}
+
+export async function journeyRoutes(
+  app: FastifyInstance,
+  { db, queue, deps }: Opts,
+): Promise<void> {
+  const ctx = (req: FastifyRequest) => ({ tenantId: req.auth!.tenantId, userId: req.auth!.userId });
+  const meta = (req: FastifyRequest) => ({
+    ip: req.ip ?? null,
+    userAgent: req.headers['user-agent'] ?? null,
+  });
+  const read = { preHandler: app.requireRole('owner', 'admin', 'agent') };
+  const manage = { preHandler: app.requireRole('owner', 'admin') };
+  const simulatedOnly = async (tx: Tx, tenantId: string) => {
+    const s = await getSettings(tx, tenantId);
+    if (!s.simulatedMode && !deps.env.SIMULATED_MODE_FORCE)
+      throw new AppError('CONFLICT', 'Simulator is only available in simulated mode');
+  };
+
+  /* -------------------------------- settings ------------------------------- */
+  app.get('/settings/journey', read, async (req) =>
+    withContext(db, ctx(req), (tx) => getSettings(tx, req.auth!.tenantId!)),
+  );
+
+  app.put('/settings/journey', manage, async (req) => {
+    const update = parse(JourneySettingsUpdate, req.body);
+    return withContext(db, ctx(req), async (tx) => {
+      const merged = JourneySettings.parse({
+        ...(await getSettings(tx, req.auth!.tenantId!)),
+        ...update,
+      });
+      if (!isOrderedSettings(merged))
+        throw new AppError('VALIDATION_ERROR', 'delays must increase: sms1 < voice < sms2 < ttl');
+      await saveSettings(tx, req.auth!.tenantId!, merged);
+      await audit(tx, {
+        tenantId: req.auth!.tenantId,
+        actorUserId: req.auth!.userId,
+        action: 'settings.journey_updated',
+        meta: update,
+        ...meta(req),
+      });
+      return merged;
+    });
+  });
+
+  /* ------------------------ merchant voice attestation ----------------------- */
+  const owner = { preHandler: app.requireRole('owner') };
+  app.get('/settings/voice-attestation', read, async (req): Promise<VoiceAttestationState> =>
+    withContext(db, ctx(req), async (tx) => {
+      const a = await activeAttestation(tx);
+      return {
+        attested: !!a,
+        attestedAt: a ? a.at.toISOString() : null,
+        statementVersion: a?.version ?? null,
+        statement: VOICE_ATTESTATION_STATEMENTS.v1,
+      };
+    }),
+  );
+
+  // Owner only: a legal statement on behalf of the merchant. Insert-only + audited.
+  app.post('/settings/voice-attestation', owner, async (req, reply) => {
+    const body = parse(VoiceAttestationBody, req.body);
+    const action = body.accept ? 'attested' : 'withdrawn';
+    await withContext(db, ctx(req), async (tx) => {
+      await tx
+        .insertInto('consent_attestations')
+        .values({
+          tenant_id: req.auth!.tenantId!,
+          kind: 'voice_calls_incl_ai',
+          action,
+          statement_version: body.statementVersion,
+          statement: VOICE_ATTESTATION_STATEMENTS[body.statementVersion],
+          actor_user_id: req.auth!.userId,
+          ip: req.ip ?? null,
+          user_agent: req.headers['user-agent']?.slice(0, 512) ?? null,
+        })
+        .execute();
+      await audit(tx, {
+        tenantId: req.auth!.tenantId,
+        actorUserId: req.auth!.userId,
+        action: `consent.attestation.${action}`,
+        target: 'voice_calls_incl_ai',
+        meta: { statement_version: body.statementVersion },
+        ...meta(req),
+      });
+    });
+    return reply.code(201).send({ status: action });
+  });
+
+  /* -------------------------------- journeys ------------------------------- */
+  app.get('/journeys', read, async (req): Promise<JourneysResponse> => {
+    const q = parse(
+      z
+        .object({
+          status: JourneyStatus.optional(),
+          limit: z.coerce.number().int().min(1).max(200).default(50),
+        })
+        .strict(),
+      req.query,
+    );
+    return { journeys: await withContext(db, ctx(req), (tx) => summaries(tx, q)) };
+  });
+
+  // Live timeline as Server-Sent Events. Read with fetch() (EventSource can't send the bearer token).
+  app.get('/journeys/stream', read, async (req, reply) => {
+    const q = parse(
+      z
+        .object({
+          after: z.coerce.number().int().min(0).default(0),
+          once: z.enum(['1']).optional(),
+        })
+        .strict(),
+      req.query,
+    );
+    reply.hijack();
+    reply.raw.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-cache, no-transform',
+      connection: 'keep-alive',
+      'x-accel-buffering': 'no',
+    });
+    let cursor = q.after;
+    let open = true;
+    req.raw.on('close', () => {
+      open = false;
+    });
+    const flush = async () => {
+      const rows = await withContext(db, ctx(req), (tx) =>
+        tx
+          .selectFrom('journey_events')
+          .select(['id', 'journey_id', 'type', 'detail', 'created_at'])
+          .where('id', '>', String(cursor))
+          .orderBy('id')
+          .limit(200)
+          .execute(),
+      );
+      for (const r of rows) {
+        cursor = Number(r.id);
+        const data = {
+          id: cursor,
+          journeyId: r.journey_id,
+          type: r.type,
+          detail: r.detail,
+          createdAt: iso(r.created_at),
+        };
+        reply.raw.write(`event: journey\nid: ${cursor}\ndata: ${JSON.stringify(data)}\n\n`);
+      }
+    };
+    await flush();
+    if (q.once) return reply.raw.end();
+    let beats = 0;
+    while (open) {
+      await new Promise((r) => setTimeout(r, 1000));
+      if (!open) break;
+      await flush().catch(() => undefined);
+      if (++beats % 15 === 0) reply.raw.write(': keep-alive\n\n');
+    }
+    reply.raw.end();
+  });
+
+  app.get<{ Params: { id: string } }>(
+    '/journeys/:id',
+    read,
+    async (req): Promise<JourneyDetailResponse> => {
+      const id = parse(z.string().uuid(), req.params.id);
+      return withContext(db, ctx(req), async (tx) => {
+        const [journey] = await summaries(tx, { id, limit: 1 });
+        if (!journey) throw new AppError('NOT_FOUND', 'Journey not found');
+        const events = await tx
+          .selectFrom('journey_events')
+          .select(['id', 'journey_id', 'type', 'detail', 'created_at'])
+          .where('journey_id', '=', id)
+          .orderBy('id')
+          .execute();
+        return {
+          journey,
+          events: events.map((e) => ({
+            id: Number(e.id),
+            journeyId: e.journey_id,
+            type: e.type,
+            detail: e.detail as Record<string, unknown>,
+            createdAt: iso(e.created_at)!,
+          })),
+        };
+      });
+    },
+  );
+
+  /* ------------------------------ human queue ------------------------------ */
+  app.get('/human-queue', read, async (req): Promise<HumanQueueResponse> => {
+    const rows = await withContext(db, ctx(req), (tx) =>
+      tx
+        .selectFrom('call_tasks as t')
+        .innerJoin('recovery_journeys as j', 'j.id', 't.journey_id')
+        .innerJoin('checkouts as c', 'c.id', 'j.checkout_id')
+        .select([
+          't.id',
+          't.journey_id',
+          't.reason',
+          't.status',
+          't.not_before',
+          't.not_after',
+          't.to_e164',
+          'c.total_minor',
+          'c.currency',
+        ])
+        .where('t.target', '=', 'human')
+        .where('t.status', 'in', ['pending', 'in_progress'])
+        .orderBy('t.not_before')
+        .limit(200)
+        .execute(),
+    );
+    return {
+      tasks: rows.map((r) => ({
+        id: r.id,
+        journeyId: r.journey_id,
+        reason: r.reason,
+        status: r.status,
+        notBefore: iso(r.not_before)!,
+        notAfter: iso(r.not_after)!,
+        phoneMasked: maskPhone(r.to_e164),
+        totalMinor: r.total_minor === null ? null : Number(r.total_minor),
+        currency: r.currency,
+      })),
+    };
+  });
+
+  /* -------------------------------- consent -------------------------------- */
+  app.get('/consent', read, async (req) => {
+    const { phone } = parse(z.object({ phone: E164 }).strict(), req.query);
+    return withContext(db, ctx(req), (tx) => effectiveConsentState(tx, phone, deps.env.PII_PEPPER));
+  });
+
+  app.post('/consent', manage, async (req, reply) => {
+    const body = parse(ManualConsentBody, req.body);
+    await withContext(db, ctx(req), async (tx) => {
+      await recordConsent(tx, req.auth!.tenantId!, {
+        phone: body.phone,
+        channel: body.channel,
+        action: body.action,
+        source: 'manual',
+        occurredAt: new Date(),
+        evidence: { note: body.note, recorded_by: req.auth!.userId },
+      });
+      await audit(tx, {
+        tenantId: req.auth!.tenantId,
+        actorUserId: req.auth!.userId,
+        action: 'consent.manual',
+        target: `consent:${body.channel}`,
+        meta: { action: body.action },
+        ...meta(req),
+      });
+    });
+    return reply.code(201).send({ status: 'recorded' });
+  });
+
+  /* ------------------------------- simulator ------------------------------- */
+  app.post('/simulator/inbound', manage, async (req, reply) => {
+    const body = parse(SimulateInboundBody, req.body);
+    await withContext(db, ctx(req), (tx) => simulatedOnly(tx, req.auth!.tenantId!));
+    const replyText = await handleInbound(db, queue, deps, {
+      tenantIds: [req.auth!.tenantId!],
+      provider: 'simulated',
+      providerMessageId: `SIMIN${randomUUID().replace(/-/g, '')}`,
+      from: body.phone,
+      body: body.body,
+    });
+    return reply.code(202).send({ reply: replyText });
+  });
+
+  app.post<{ Params: { id: string } }>(
+    '/simulator/journeys/:id/fast-forward',
+    manage,
+    async (req, reply) => {
+      const id = parse(z.string().uuid(), req.params.id);
+      const now = new Date();
+      await withContext(db, ctx(req), async (tx) => {
+        await simulatedOnly(tx, req.auth!.tenantId!);
+        const j = await tx
+          .updateTable('recovery_journeys')
+          .set({ next_step_at: now, updated_at: now })
+          .where('id', '=', id)
+          .where('status', 'in', ['scheduled', 'active', 'holdout'])
+          .returning('id')
+          .executeTakeFirst();
+        if (!j) throw new AppError('NOT_FOUND', 'No open journey with this id');
+        await journeyEvent(tx, req.auth!.tenantId!, id, 'fast_forwarded');
+      });
+      await queue.enqueue(
+        JOURNEY_QUEUES.advance,
+        { tenantId: req.auth!.tenantId!, journeyId: id },
+        { singletonKey: id },
+      );
+      return reply.code(202).send({ status: 'scheduled' });
+    },
+  );
+}

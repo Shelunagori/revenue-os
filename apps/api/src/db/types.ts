@@ -105,7 +105,183 @@ export interface PrivacyRequestsTable {
   completed_at: Timestamp | null;
 }
 
+export interface TenantSettingsTable {
+  tenant_id: string;
+  simulated_mode: ColumnType<boolean, boolean | undefined, boolean>;
+  sms1_delay_min: ColumnType<number, number | undefined, number>;
+  voice_delay_min: ColumnType<number, number | undefined, number>;
+  sms2_delay_min: ColumnType<number, number | undefined, number>;
+  journey_ttl_min: ColumnType<number, number | undefined, number>;
+  discount_percent: ColumnType<number, number | undefined, number>;
+  holdout_percent: ColumnType<number, number | undefined, number>;
+  human_threshold_minor: ColumnType<string, number | string | undefined, number | string>;
+  updated_at: Timestamp;
+}
+
+export interface ConsentEventsTable {
+  id: Generated<string>;
+  tenant_id: string;
+  phone_e164: string;
+  channel: 'sms' | 'voice';
+  action: 'granted' | 'revoked';
+  source: string;
+  evidence: ColumnType<unknown, string | undefined, string>;
+  occurred_at: Timestamp;
+  recorded_at: Timestamp;
+}
+
+export type JourneyStatus =
+  'scheduled' | 'active' | 'holdout' | 'recovered' | 'expired' | 'opted_out' | 'cancelled';
+export type JourneyStep = 'start' | 'sms1' | 'voice' | 'sms2' | 'expire';
+
+export interface RecoveryJourneysTable {
+  id: Generated<string>;
+  tenant_id: string;
+  checkout_id: string;
+  status: ColumnType<JourneyStatus, JourneyStatus | undefined, JourneyStatus>;
+  is_holdout: boolean;
+  holdout_bucket: number;
+  next_step: JourneyStep | null;
+  next_step_at: Timestamp | null;
+  started_at: Timestamp;
+  expires_at: Timestamp;
+  human_requested: ColumnType<boolean, boolean | undefined, boolean>;
+  recovered_order_id: string | null;
+  ended_at: Timestamp | null;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface JourneyEventsTable {
+  id: Generated<string>;
+  tenant_id: string;
+  journey_id: string;
+  type: string;
+  detail: ColumnType<unknown, string | undefined, string>;
+  created_at: Timestamp;
+}
+
+export interface OutboundMessagesTable {
+  id: Generated<string>;
+  tenant_id: string;
+  journey_id: string | null;
+  step: string;
+  channel: ColumnType<'sms', 'sms' | undefined, 'sms'>;
+  to_e164: string;
+  body: string;
+  provider: 'simulated' | 'twilio';
+  provider_message_id: string | null;
+  status: ColumnType<
+    'queued' | 'sending' | 'sent' | 'delivered' | 'failed' | 'cancelled',
+    string | undefined,
+    string
+  >;
+  error: string | null;
+  send_after: Timestamp | null;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface InboundMessagesTable {
+  id: Generated<string>;
+  tenant_id: string;
+  journey_id: string | null;
+  provider: 'simulated' | 'twilio';
+  provider_message_id: string;
+  from_e164: string;
+  body: string;
+  intent: 'opt_out' | 'opt_in' | 'help' | 'human' | 'other';
+  received_at: Timestamp;
+}
+
+export interface CallTasksTable {
+  id: Generated<string>;
+  tenant_id: string;
+  journey_id: string;
+  target: 'ai' | 'human';
+  reason: string;
+  to_e164: string;
+  status: ColumnType<'pending' | 'in_progress' | 'done' | 'cancelled', string | undefined, string>;
+  not_before: Timestamp;
+  not_after: Timestamp;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface DiscountCodesTable {
+  id: Generated<string>;
+  tenant_id: string;
+  journey_id: string;
+  code: string;
+  percent: number;
+  provider: 'local' | 'shopify';
+  provider_ref: string | null;
+  status: ColumnType<'issued' | 'redeemed' | 'expired', string | undefined, string>;
+  expires_at: Timestamp;
+  redeemed_order_id: string | null;
+  created_at: Timestamp;
+}
+
+export interface CheckoutsTable {
+  id: Generated<string>;
+  tenant_id: string;
+  source: 'shopify' | 'generic';
+  external_id: string;
+  customer_id: string | null;
+  status: 'open' | 'abandoned' | 'payment_declined' | 'completed';
+  email: string | null;
+  phone_e164: string | null;
+  country_code: string | null;
+  province_code: string | null;
+  currency: string | null;
+  total_minor: string | null;
+  recovery_url: string | null;
+  source_created_at: Timestamp | null;
+  created_at: Timestamp;
+}
+
+export interface CustomersTable {
+  id: Generated<string>;
+  tenant_id: string;
+  source: 'shopify' | 'generic';
+  external_id: string;
+  email: string | null;
+  phone_e164: string | null;
+}
+
+export interface ConsentAttestationsTable {
+  id: Generated<string>;
+  tenant_id: string;
+  kind: 'voice_calls_incl_ai';
+  action: 'attested' | 'withdrawn';
+  statement_version: string;
+  statement: string;
+  actor_user_id: string;
+  ip: string | null;
+  user_agent: string | null;
+  created_at: Timestamp;
+}
+
+export interface SuppressionListTable {
+  tenant_id: string;
+  phone_hash: Buffer;
+  reason: 'opted_out';
+  suppressed_at: Timestamp;
+}
+
 export interface Database {
+  consent_attestations: ConsentAttestationsTable;
+  suppression_list: SuppressionListTable;
+  customers: CustomersTable;
+  tenant_settings: TenantSettingsTable;
+  consent_events: ConsentEventsTable;
+  recovery_journeys: RecoveryJourneysTable;
+  journey_events: JourneyEventsTable;
+  outbound_messages: OutboundMessagesTable;
+  inbound_messages: InboundMessagesTable;
+  call_tasks: CallTasksTable;
+  discount_codes: DiscountCodesTable;
+  checkouts: CheckoutsTable;
   shopify_shops: ShopifyShopsTable;
   shopify_oauth_states: ShopifyOAuthStatesTable;
   webhook_keys: WebhookKeysTable;

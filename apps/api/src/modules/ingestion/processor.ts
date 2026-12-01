@@ -3,8 +3,16 @@ import { GenericWebhookEvent } from '@revenue-os/shared';
 import { withContext, type Db, type Tx } from '../../db/client.js';
 import { maskEmail, maskPhone } from '../../lib/pii.js';
 import { normalizeGeneric, normalizeShopifyCheckout, normalizeShopifyOrder } from './normalize.js';
-import { handleCustomerRedact, handleDataRequest, handleShopRedact } from './privacy.js';
+import {
+  handleCustomerRedact,
+  handleDataRequest,
+  handleShopRedact,
+  type PrivacyOptions,
+} from './privacy.js';
 import { upsertCheckout, upsertOrder } from './store.js';
+import { recordConsent } from '../compliance/consent.js';
+import { ensureJourney, onCheckoutCompleted, redeemDiscounts } from '../journeys/engine.js';
+import type { NormalizedCheckout, NormalizedOrder } from './normalize.js';
 
 export const MAX_ATTEMPTS = 5;
 export const PRIVACY_TOPICS = new Set([
@@ -16,22 +24,39 @@ export const PRIVACY_TOPICS = new Set([
 type Json = Record<string, unknown>;
 type Outcome = 'processed' | 'ignored';
 
+/** Checkout + consent + journey lifecycle, in the same transaction. */
+async function applyCheckout(tx: Tx, tenantId: string, c: NormalizedCheckout, now: Date) {
+  for (const consent of c.consents) await recordConsent(tx, tenantId, consent);
+  const row = await upsertCheckout(tx, tenantId, c);
+  if (row.status === 'completed') await onCheckoutCompleted(tx, tenantId, row.id, null, now);
+  else await ensureJourney(tx, tenantId, row.id, now);
+}
+
+async function applyOrder(tx: Tx, tenantId: string, o: NormalizedOrder, now: Date) {
+  for (const consent of o.consents) await recordConsent(tx, tenantId, consent);
+  const { orderId, checkoutId } = await upsertOrder(tx, tenantId, o);
+  await redeemDiscounts(tx, orderId, o.discountCodes);
+  if (checkoutId) await onCheckoutCompleted(tx, tenantId, checkoutId, orderId, now);
+}
+
 async function handleShopify(
   tx: Tx,
   tenantId: string,
   eventId: string,
   topic: string,
   p: Json,
+  now: Date,
+  opts: PrivacyOptions,
 ): Promise<Outcome> {
   switch (topic) {
     case 'checkouts/create':
     case 'checkouts/update':
-      await upsertCheckout(tx, tenantId, normalizeShopifyCheckout(p));
+      await applyCheckout(tx, tenantId, normalizeShopifyCheckout(p), now);
       return 'processed';
     case 'orders/create':
     case 'orders/updated':
     case 'orders/paid':
-      await upsertOrder(tx, tenantId, normalizeShopifyOrder(p));
+      await applyOrder(tx, tenantId, normalizeShopifyOrder(p), now);
       return 'processed';
     case 'app/uninstalled':
       await sql`
@@ -44,20 +69,20 @@ async function handleShopify(
       await handleDataRequest(tx, tenantId, p);
       return 'processed';
     case 'customers/redact':
-      await handleCustomerRedact(tx, tenantId, p);
+      await handleCustomerRedact(tx, tenantId, p, opts);
       return 'processed';
     case 'shop/redact':
-      await handleShopRedact(tx, tenantId, eventId, p);
+      await handleShopRedact(tx, tenantId, eventId, p, opts);
       return 'processed';
     default:
       return 'ignored';
   }
 }
 
-async function handleGeneric(tx: Tx, tenantId: string, p: unknown): Promise<Outcome> {
+async function handleGeneric(tx: Tx, tenantId: string, p: unknown, now: Date): Promise<Outcome> {
   const n = normalizeGeneric(GenericWebhookEvent.parse(p));
-  if (n.checkout) await upsertCheckout(tx, tenantId, n.checkout);
-  if (n.order) await upsertOrder(tx, tenantId, n.order);
+  if (n.checkout) await applyCheckout(tx, tenantId, n.checkout, now);
+  if (n.order) await applyOrder(tx, tenantId, n.order, now);
   return 'processed';
 }
 
@@ -79,6 +104,8 @@ export function safeError(e: unknown): string {
 export async function processEvent(
   db: Db,
   job: { eventId: string; tenantId: string },
+  now: Date = new Date(),
+  opts: PrivacyOptions = {},
 ): Promise<void> {
   const ctx = { tenantId: job.tenantId, userId: null };
   try {
@@ -95,8 +122,8 @@ export async function processEvent(
       const payload = ev.payload as Json;
       const outcome =
         ev.source === 'shopify'
-          ? await handleShopify(tx, job.tenantId, ev.id, ev.topic, payload)
-          : await handleGeneric(tx, job.tenantId, payload);
+          ? await handleShopify(tx, job.tenantId, ev.id, ev.topic, payload, now, opts)
+          : await handleGeneric(tx, job.tenantId, payload, now);
 
       // Privacy events: never keep the PII that came in the request itself.
       const scrub = PRIVACY_TOPICS.has(ev.topic) && ev.topic !== 'shop/redact';

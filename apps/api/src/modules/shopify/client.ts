@@ -1,4 +1,4 @@
-/** Port for the two Shopify calls we make; faked in tests. */
+/** Port for the Shopify calls we make; faked in tests. */
 export interface ShopifyClient {
   exchangeCode(shop: string, code: string): Promise<{ accessToken: string; scope: string }>;
   registerWebhooks(
@@ -7,6 +7,12 @@ export interface ShopifyClient {
     callbackUrl: string,
     topics: string[],
   ): Promise<void>;
+  /** Single-use, once-per-customer percentage code valid until endsAt. */
+  createDiscountCode(
+    shop: string,
+    accessToken: string,
+    d: { code: string; percent: number; endsAt: string },
+  ): Promise<{ id: string }>;
 }
 
 export const WEBHOOK_TOPICS = [
@@ -37,6 +43,57 @@ export class HttpShopifyClient implements ShopifyClient {
     const body = (await res.json()) as { access_token?: string; scope?: string };
     if (!body.access_token) throw new Error('token exchange returned no token');
     return { accessToken: body.access_token, scope: body.scope ?? '' };
+  }
+
+  private async graphql<T>(
+    shop: string,
+    accessToken: string,
+    query: string,
+    variables: unknown,
+  ): Promise<T> {
+    const res = await this.fetchFn(`https://${shop}/admin/api/${this.apiVersion}/graphql.json`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-shopify-access-token': accessToken },
+      body: JSON.stringify({ query, variables }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) throw new Error(`shopify graphql failed: ${res.status}`);
+    const body = (await res.json()) as { data?: T; errors?: unknown };
+    if (body.errors || !body.data) throw new Error('shopify graphql returned errors');
+    return body.data;
+  }
+
+  async createDiscountCode(
+    shop: string,
+    accessToken: string,
+    d: { code: string; percent: number; endsAt: string },
+  ) {
+    const mutation = `mutation Create($input: DiscountCodeBasicInput!) {
+      discountCodeBasicCreate(basicCodeDiscount: $input) {
+        codeDiscountNode { id }
+        userErrors { field message }
+      }
+    }`;
+    const input = {
+      title: `Cart recovery ${d.code}`,
+      code: d.code,
+      startsAt: new Date().toISOString(),
+      endsAt: d.endsAt,
+      usageLimit: 1,
+      appliesOncePerCustomer: true,
+      customerSelection: { all: true },
+      customerGets: { value: { percentage: d.percent / 100 }, items: { all: true } },
+    };
+    const data = await this.graphql<{
+      discountCodeBasicCreate: {
+        codeDiscountNode: { id: string } | null;
+        userErrors: { message: string }[];
+      };
+    }>(shop, accessToken, mutation, { input });
+    const r = data.discountCodeBasicCreate;
+    if (!r.codeDiscountNode)
+      throw new Error(`discount create rejected: ${r.userErrors.map((e) => e.message).join('; ')}`);
+    return { id: r.codeDiscountNode.id };
   }
 
   async registerWebhooks(shop: string, accessToken: string, callbackUrl: string, topics: string[]) {

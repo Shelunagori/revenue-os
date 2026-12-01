@@ -109,4 +109,69 @@ describe('HttpShopifyClient (contract)', () => {
       ),
     ).rejects.toThrow(/500/);
   });
+
+  it('creates a single-use, once-per-customer percentage discount via discountCodeBasicCreate', async () => {
+    const f = fakeFetch([
+      json({
+        data: {
+          discountCodeBasicCreate: {
+            codeDiscountNode: { id: 'gid://shopify/DiscountCodeNode/9' },
+            userErrors: [],
+          },
+        },
+      }),
+    ]);
+    const c = new HttpShopifyClient('k', 's', '2026-10', f.fn);
+    expect(
+      await c.createDiscountCode('a.myshopify.com', 'shpat', {
+        code: 'BACK10-ABCDEF',
+        percent: 10,
+        endsAt: '2026-12-04T10:00:00.000Z',
+      }),
+    ).toEqual({
+      id: 'gid://shopify/DiscountCodeNode/9',
+    });
+    const input = JSON.parse(String(f.calls[0]!.init.body)).variables.input;
+    expect(input).toMatchObject({
+      code: 'BACK10-ABCDEF',
+      usageLimit: 1,
+      appliesOncePerCustomer: true,
+      endsAt: '2026-12-04T10:00:00.000Z',
+      customerGets: { value: { percentage: 0.1 }, items: { all: true } },
+    });
+  });
+
+  it('surfaces discount userErrors and HTTP failures', async () => {
+    const rejected = json({
+      data: {
+        discountCodeBasicCreate: {
+          codeDiscountNode: null,
+          userErrors: [{ message: 'Code must be unique' }],
+        },
+      },
+    });
+    const d = { code: 'X', percent: 10, endsAt: '2026-12-04T10:00:00.000Z' };
+    await expect(
+      new HttpShopifyClient('k', 's', 'v', fakeFetch([rejected]).fn).createDiscountCode(
+        'a.myshopify.com',
+        't',
+        d,
+      ),
+    ).rejects.toThrow(/unique/);
+    await expect(
+      new HttpShopifyClient('k', 's', 'v', fakeFetch([json({}, 502)]).fn).createDiscountCode(
+        'a.myshopify.com',
+        't',
+        d,
+      ),
+    ).rejects.toThrow(/502/);
+    await expect(
+      new HttpShopifyClient(
+        'k',
+        's',
+        'v',
+        fakeFetch([json({ errors: [{}] })]).fn,
+      ).createDiscountCode('a.myshopify.com', 't', d),
+    ).rejects.toThrow(/errors/);
+  });
 });

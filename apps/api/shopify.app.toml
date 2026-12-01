@@ -9,8 +9,9 @@ embedded = false
 
 [access_scopes]
 # checkouts/* and orders/* webhooks need read_orders; customer contact needs read_customers
-# (plus "protected customer data" access approved in the Partner dashboard).
-scopes = "read_orders,read_customers"
+# (plus "protected customer data" access approved in the Partner dashboard);
+# write_discounts creates the single-use recovery codes sent in SMS 2.
+scopes = "read_orders,read_customers,write_discounts"
 
 [auth]
 redirect_urls = ["https://REPLACE-web.vercel.app/api/v1/integrations/shopify/callback"]

@@ -96,6 +96,44 @@ flowchart LR
 
 Normalized model: `customers`, `checkouts` (open / abandoned / payment_declined / completed, terminal), `orders`, `privacy_requests`. Money is integer minor units. Ordering rules are in ADR-0016.
 
+## Phase 3: orchestration + compliance
+
+```mermaid
+stateDiagram-v2
+  [*] --> scheduled: checkout open/abandoned (journey created in the ingest tx)
+  scheduled --> cancelled: order before +30 min
+  scheduled --> holdout: start, bucket < holdout%
+  scheduled --> active: start
+  state active {
+    [*] --> sms1: +30 min, SMS consent, 09-21 local
+    sms1 --> voice: +2 h
+    voice --> sms2: +24 h (call_task → AI or human)
+    sms2 --> [*]: single-use code
+  }
+  active --> recovered: order
+  holdout --> recovered: order (tracked, never contacted)
+  active --> opted_out: STOP / STOPALL / UNSUBSCRIBE / CANCEL / END / QUIT
+  active --> expired: +72 h
+  holdout --> expired: +72 h
+```
+
+```mermaid
+sequenceDiagram
+  participant Cron as pg-boss cron (1/min)
+  participant Adv as journey.advance
+  participant DB as Postgres (app_user, RLS)
+  participant Send as message.send
+  participant P as SMS provider (simulated | Twilio)
+  Cron->>DB: journeys_due(now)
+  Cron->>Adv: enqueue per journey (singleton)
+  Adv->>DB: lock journey, check consent + quiet hours, INSERT outbound (unique journey+step)
+  Adv->>Send: enqueue after commit
+  Send->>DB: lock msg, RE-CHECK consent + quiet hours + journey, claim queued→sending
+  Send->>P: send (outside tx)
+  Send->>DB: sent / delivered / failed + timeline event
+  P-->>DB: Twilio status callback (signed), inbound STOP (signed) → ledger
+```
+
 ## Refresh rotation and reuse detection
 
 ```mermaid

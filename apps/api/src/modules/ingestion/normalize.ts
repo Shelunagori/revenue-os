@@ -1,6 +1,7 @@
 import type { GenericWebhookEvent } from '@revenue-os/shared';
 import { toMinorUnits } from '../../lib/money.js';
 import { normalizePhone } from '../../lib/pii.js';
+import type { ConsentInput } from '../compliance/consent.js';
 
 export type Source = 'shopify' | 'generic';
 
@@ -20,6 +21,8 @@ export interface NormalizedCheckout {
   email: string | null;
   phoneE164: string | null;
   countryCode: string | null;
+  provinceCode: string | null;
+  consents: ConsentInput[];
   currency: string | null;
   totalMinor: number | null;
   lineItems: { title: string; quantity: number; unit_price_minor: number; sku?: string }[];
@@ -40,6 +43,8 @@ export interface NormalizedOrder {
   currency: string;
   totalMinor: number;
   financialStatus: string | null;
+  discountCodes: string[];
+  consents: ConsentInput[];
   sourceCreatedAt: string | null;
   sourceUpdatedAt: string;
 }
@@ -70,6 +75,51 @@ function shopifyCustomer(p: Json, country: string | null): NormalizedCustomer | 
   };
 }
 
+/**
+ * Shopify consent signals (ADR-0020):
+ *  - customer.sms_marketing_consent {state, consent_updated_at}: SMS, dated by Shopify.
+ *  - checkout buyer_accepts_sms + sms_marketing_phone: SMS ticked at checkout.
+ *  Voice is never read from Shopify directly: it is implied by SMS marketing
+ *  consent only when the merchant has attested (see compliance/consent.ts, ADR-0020).
+ * Without a timestamp from the source we record nothing: consent must be provable.
+ */
+function shopifyConsents(p: Json, phone: string | null, country: string | null): ConsentInput[] {
+  const out: ConsentInput[] = [];
+  const c = (p.customer ?? {}) as Json;
+  const smc = c.sms_marketing_consent as Json | undefined;
+  const smsPhone = normalizePhone(str(c.phone), country) ?? phone;
+  if (smc && smsPhone && str(smc.consent_updated_at)) {
+    const state = str(smc.state);
+    const action = state === 'subscribed' ? 'granted' : state === 'unsubscribed' ? 'revoked' : null;
+    if (action) {
+      out.push({
+        phone: smsPhone,
+        channel: 'sms',
+        action,
+        source: 'shopify_sms_marketing',
+        occurredAt: str(smc.consent_updated_at)!,
+        evidence: {
+          opt_in_level: str(smc.opt_in_level),
+          collected_from: str(smc.consent_collected_from),
+        },
+      });
+    }
+  }
+  const updatedAt = str(p.updated_at);
+  const checkoutSmsPhone = normalizePhone(str(p.sms_marketing_phone), country);
+  if (p.buyer_accepts_sms === true && checkoutSmsPhone && updatedAt) {
+    out.push({
+      phone: checkoutSmsPhone,
+      channel: 'sms',
+      action: 'granted',
+      source: 'shopify_sms_marketing',
+      occurredAt: updatedAt,
+      evidence: { field: 'buyer_accepts_sms' },
+    });
+  }
+  return out;
+}
+
 export function normalizeShopifyCheckout(p: Json): NormalizedCheckout {
   const currency = required(p.presentment_currency ?? p.currency, 'currency').toUpperCase();
   const ship = (p.shipping_address ?? p.billing_address ?? {}) as Json;
@@ -88,6 +138,8 @@ export function normalizeShopifyCheckout(p: Json): NormalizedCheckout {
     email: lower(p.email) ?? customer?.email ?? null,
     phoneE164: phone,
     countryCode: country,
+    provinceCode: str(ship.province_code)?.toUpperCase() ?? null,
+    consents: shopifyConsents(p, phone, country),
     currency,
     totalMinor: toMinorUnits(required(p.total_price, 'total_price'), currency),
     lineItems: items.map((li) => ({
@@ -109,22 +161,47 @@ export function normalizeShopifyOrder(p: Json): NormalizedOrder {
   const ship = (p.shipping_address ?? p.billing_address ?? {}) as Json;
   const country = str(ship.country_code)?.toUpperCase() ?? null;
   const customer = shopifyCustomer(p, country);
+  const phone = normalizePhone(str(p.phone), country) ?? customer?.phoneE164 ?? null;
+  const codes = Array.isArray(p.discount_codes)
+    ? (p.discount_codes as Json[]).map((d) => str(d.code)).filter((c): c is string => !!c)
+    : [];
   return {
     source: 'shopify',
     externalId: required(p.id, 'id'),
     checkoutExternalId: str(p.checkout_id),
     customer,
     email: lower(p.email) ?? customer?.email ?? null,
-    phoneE164: normalizePhone(str(p.phone), country) ?? customer?.phoneE164 ?? null,
+    phoneE164: phone,
     currency,
     totalMinor: toMinorUnits(required(p.total_price, 'total_price'), currency),
     financialStatus: str(p.financial_status),
+    discountCodes: codes.map((c) => c.toUpperCase()),
+    consents: shopifyConsents(p, phone, country),
     sourceCreatedAt: str(p.created_at),
     sourceUpdatedAt: required(p.updated_at ?? p.created_at, 'updated_at'),
   };
 }
 
 /* ------------------------------- Generic -------------------------------- */
+
+function genericConsents(c: GenericWebhookEvent['data']['customer']): ConsentInput[] {
+  const phone = normalizePhone(c.phone, c.country_code);
+  if (!phone || !c.consent) return [];
+  return (['sms', 'voice'] as const).flatMap((channel) => {
+    const v = c.consent?.[channel];
+    if (!v) return [];
+    return [
+      {
+        phone,
+        channel,
+        action: v.granted ? ('granted' as const) : ('revoked' as const),
+        source: 'generic_webhook' as const,
+        occurredAt: v.collected_at,
+        evidence: v.source ? { source: v.source } : {},
+      },
+    ];
+  });
+}
 
 function genericCustomer(c: GenericWebhookEvent['data']['customer']): NormalizedCustomer {
   const phone = normalizePhone(c.phone, c.country_code);
@@ -155,6 +232,8 @@ export function normalizeGeneric(e: GenericWebhookEvent): {
         currency: e.data.currency,
         totalMinor: e.data.amount_minor,
         financialStatus: 'paid',
+        discountCodes: e.data.discount_code ? [e.data.discount_code.toUpperCase()] : [],
+        consents: genericConsents(e.data.customer),
         sourceCreatedAt: e.occurred_at,
         sourceUpdatedAt: e.occurred_at,
       },
@@ -169,6 +248,8 @@ export function normalizeGeneric(e: GenericWebhookEvent): {
       email: customer.email,
       phoneE164: customer.phoneE164,
       countryCode: customer.countryCode,
+      provinceCode: e.data.customer.province_code ?? null,
+      consents: genericConsents(e.data.customer),
       currency: e.data.currency,
       totalMinor: e.data.amount_minor,
       lineItems: e.type === 'abandoned_checkout' ? e.data.items : [],

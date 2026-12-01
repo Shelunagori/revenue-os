@@ -50,7 +50,23 @@ Money is **integer minor units** (`4999` = 49.99 EUR) with an uppercase ISO 4217
 | `declined_payment`   | `checkout_id, customer, currency, amount_minor` (+ `decline_reason`, `recovery_url`) | checkout → `payment_declined`                           |
 | `sale`               | `order_id, customer, currency, amount_minor` (+ `checkout_id`)                       | order created; linked checkout → `completed` (terminal) |
 
-`customer` needs at least `email` or `phone`. Phones are normalized to E.164 (use `country_code` for local formats).
+`customer` needs at least `email` or `phone`. Phones are normalized to E.164 (use `country_code` for local formats). `province_code` (e.g. `CA`, `NSW`) narrows the timezone for quiet hours in multi-zone countries (US, CA, AU).
+
+## Consent (required before we contact anyone)
+
+We never text or call without **explicit consent, separate per channel**. Send it in `customer.consent`:
+
+| field                           | meaning                                                                                                                                                         |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sms.granted` / `voice.granted` | `true` = opted in, `false` = opted out                                                                                                                          |
+| `collected_at`                  | **required**: when the customer ticked or unticked the box (your clock). It orders consent: an older grant never overrides a newer opt-out (e.g. a STOP reply). |
+| `source`                        | optional free text (e.g. `checkout_checkbox`), kept as evidence                                                                                                 |
+
+Rules:
+
+- Consent needs a `phone`.
+- Omit a channel you have no information about. Omitted ≠ revoked, but without a grant we won't contact.
+- Opt-outs we receive directly (STOP, STOPALL, UNSUBSCRIBE, CANCEL, END, QUIT) revoke SMS **and** voice. START re-enables SMS only.
 
 ## Signing example (Node)
 

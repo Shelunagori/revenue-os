@@ -21,6 +21,12 @@ import { ingestionApiRoutes, webhookRoutes } from './modules/ingestion/routes.js
 import { HttpShopifyClient, type ShopifyClient } from './modules/shopify/client.js';
 import { integrationRoutes } from './modules/shopify/routes.js';
 import { DisabledQueue, PgBossQueue, QUEUES, type Queue } from './queue/queue.js';
+import type { JourneyDeps } from './modules/journeys/deps.js';
+import { advanceJourney, JOURNEY_QUEUES, tickJourneys } from './modules/journeys/engine.js';
+import { journeyRoutes } from './modules/journeys/routes.js';
+import { SimulatedSmsProvider, TwilioSmsProvider } from './modules/messaging/providers.js';
+import { twilioRoutes } from './modules/messaging/routes.js';
+import { sendMessage } from './modules/messaging/send.js';
 
 export interface AppDeps {
   queue?: Queue;
@@ -56,6 +62,17 @@ export async function buildApp(env: Env, deps: AppDeps = {}): Promise<FastifyIns
   const shopify =
     deps.shopify ??
     new HttpShopifyClient(env.SHOPIFY_API_KEY, env.SHOPIFY_API_SECRET, env.SHOPIFY_API_VERSION);
+  const twilioConfigured = Boolean(
+    env.TWILIO_ACCOUNT_SID && env.TWILIO_AUTH_TOKEN && env.TWILIO_FROM_NUMBER,
+  );
+  const journeyDeps: JourneyDeps = {
+    env,
+    shopify,
+    simulated: new SimulatedSmsProvider(),
+    twilio: twilioConfigured
+      ? new TwilioSmsProvider(env.TWILIO_ACCOUNT_SID, env.TWILIO_AUTH_TOKEN, env.TWILIO_FROM_NUMBER)
+      : null,
+  };
   app.addHook('onClose', async () => db.destroy());
   app.addHook('onSend', async (req, reply) => {
     reply.header('x-request-id', req.id);
@@ -96,20 +113,34 @@ export async function buildApp(env: Env, deps: AppDeps = {}): Promise<FastifyIns
       await v1.register(platformRoutes, { prefix: '/platform', db });
       await v1.register(integrationRoutes, { prefix: '/integrations', db, env, shopify });
       await v1.register(ingestionApiRoutes, { prefix: '/ingestion', db });
+      await v1.register(journeyRoutes, { db, queue, deps: journeyDeps });
     },
     { prefix: '/api/v1' },
   );
   await app.register(webhookRoutes, { prefix: '/webhooks', db, env, queue });
+  await app.register(twilioRoutes, { prefix: '/webhooks/twilio', db, queue, deps: journeyDeps });
 
   // The worker lives in this process (Render free has no background workers).
   if (env.WORKER_ENABLED) {
     await queue.work(QUEUES.ingestProcess, (data) =>
-      processEvent(db, data as { eventId: string; tenantId: string }),
+      processEvent(db, data as { eventId: string; tenantId: string }, new Date(), {
+        piiPepper: env.PII_PEPPER,
+      }),
     );
     await queue.work(QUEUES.ingestSweep, async () => {
       await sweepStuckEvents(db, queue);
     });
     await queue.schedule(QUEUES.ingestSweep, '* * * * *');
+    await queue.work(JOURNEY_QUEUES.tick, async () => {
+      await tickJourneys(db, queue);
+    });
+    await queue.work(JOURNEY_QUEUES.advance, (data) =>
+      advanceJourney(db, queue, journeyDeps, data as { tenantId: string; journeyId: string }),
+    );
+    await queue.work(JOURNEY_QUEUES.send, (data) =>
+      sendMessage(db, journeyDeps, data as { tenantId: string; messageId: string }),
+    );
+    await queue.schedule(JOURNEY_QUEUES.tick, '* * * * *');
   }
   app.addHook('onClose', async () => queue.stop());
 
