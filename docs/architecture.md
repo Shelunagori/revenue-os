@@ -134,6 +134,38 @@ sequenceDiagram
   P-->>DB: Twilio status callback (signed), inbound STOP (signed) → ledger
 ```
 
+## Phase 4: AI voice + human closers
+
+```mermaid
+sequenceDiagram
+  participant Tick as minute ticker
+  participant Dial as call.place
+  participant TW as Twilio (or simulator)
+  participant Core as voice core (onAnswered / onSpeech / onCallStatus)
+  participant LLM as LLM (groq | cloudflare | gemini | fallback)
+  participant DB as Postgres (RLS)
+  Tick->>Dial: call_tasks_due(now)
+  Dial->>DB: lock task; journey active? voice consent? 09-21 local? 30 min gap after SMS?
+  Dial->>TW: Calls.json (AMD on)
+  TW->>Core: /voice/answer (signed)
+  alt machine
+    Core-->>TW: <Hangup/> (no voicemail)
+  else human
+    Core->>DB: transcript turn 1 = fixed AI disclosure
+    Core-->>TW: <Gather speech><Say>disclosure</Say></Gather>
+    loop each turn
+      TW->>Core: /voice/turn SpeechResult
+      Core->>Core: rules (card digits, opt-out, human, max turns)
+      Core->>LLM: JSON turn (no phone/email)
+      Core->>DB: actions via gates: SMS outbox · journey code · human task · revoke voice
+      Core-->>TW: <Gather><Say>reply</Say></Gather> or <Say/><Hangup/>
+    end
+  end
+  TW->>Core: /voice/status → call + task finalized
+```
+
+Human closers: masked queue → atomic claim (full phone revealed to the claimer, audited) → outcome (`do_not_call` revokes voice; `no_answer` + retry inside the customer's window) → optional Twilio bridge (flag).
+
 ## Refresh rotation and reuse detection
 
 ```mermaid

@@ -57,6 +57,20 @@ export const EnvSchema = z.object({
   TWILIO_FROM_NUMBER: z.string().default(''),
   // Global kill switch: force simulated providers for every tenant.
   SIMULATED_MODE_FORCE: bool.default(false),
+  // LLM for the AI voice agent (ADR-0006). No key = deterministic fallback agent.
+  LLM_PROVIDER: z.enum(['groq', 'cloudflare', 'gemini']).default('groq'),
+  LLM_MODEL: z.string().optional(),
+  LLM_TIMEOUT_MS: z.coerce.number().int().min(1000).max(12000).default(6000),
+  GROQ_API_KEY: z.string().optional(),
+  CLOUDFLARE_ACCOUNT_ID: z.string().optional(),
+  CLOUDFLARE_API_TOKEN: z.string().optional(),
+  GEMINI_API_KEY: z.string().optional(),
+  // Voice (Twilio turn-based speech, ADR-0024)
+  VOICE_MAX_TURNS: z.coerce.number().int().min(2).max(20).default(8),
+  VOICE_LANGUAGE: z.string().default('en-US'),
+  VOICE_TTS: z.string().default('Polly.Joanna'),
+  // Real human bridging (agent phone <-> customer) behind a flag (user decision 3).
+  HUMAN_BRIDGE_ENABLED: bool.default(false),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
 });
 export type Env = z.infer<typeof EnvSchema>;

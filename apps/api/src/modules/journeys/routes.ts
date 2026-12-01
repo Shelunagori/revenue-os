@@ -12,7 +12,6 @@ import {
   VOICE_ATTESTATION_STATEMENTS,
   VoiceAttestationBody,
   type VoiceAttestationState,
-  type HumanQueueResponse,
   type JourneyDetailResponse,
   type JourneysResponse,
   type JourneySummary,
@@ -28,11 +27,13 @@ import type { JourneyDeps } from './deps.js';
 import { JOURNEY_QUEUES } from './engine.js';
 import { journeyEvent } from './events.js';
 import { getSettings, saveSettings } from './settings.js';
+import { placeAiCall } from '../voice/core.js';
 
 interface Opts {
   db: Db;
   queue: Queue;
   deps: JourneyDeps;
+  clock?: () => Date;
 }
 
 const iso = (d: Date | string | null) => (d ? new Date(d).toISOString() : null);
@@ -82,7 +83,7 @@ async function summaries(
 
 export async function journeyRoutes(
   app: FastifyInstance,
-  { db, queue, deps }: Opts,
+  { db, queue, deps, clock = () => new Date() }: Opts,
 ): Promise<void> {
   const ctx = (req: FastifyRequest) => ({ tenantId: req.auth!.tenantId, userId: req.auth!.userId });
   const meta = (req: FastifyRequest) => ({
@@ -266,45 +267,6 @@ export async function journeyRoutes(
     },
   );
 
-  /* ------------------------------ human queue ------------------------------ */
-  app.get('/human-queue', read, async (req): Promise<HumanQueueResponse> => {
-    const rows = await withContext(db, ctx(req), (tx) =>
-      tx
-        .selectFrom('call_tasks as t')
-        .innerJoin('recovery_journeys as j', 'j.id', 't.journey_id')
-        .innerJoin('checkouts as c', 'c.id', 'j.checkout_id')
-        .select([
-          't.id',
-          't.journey_id',
-          't.reason',
-          't.status',
-          't.not_before',
-          't.not_after',
-          't.to_e164',
-          'c.total_minor',
-          'c.currency',
-        ])
-        .where('t.target', '=', 'human')
-        .where('t.status', 'in', ['pending', 'in_progress'])
-        .orderBy('t.not_before')
-        .limit(200)
-        .execute(),
-    );
-    return {
-      tasks: rows.map((r) => ({
-        id: r.id,
-        journeyId: r.journey_id,
-        reason: r.reason,
-        status: r.status,
-        notBefore: iso(r.not_before)!,
-        notAfter: iso(r.not_after)!,
-        phoneMasked: maskPhone(r.to_e164),
-        totalMinor: r.total_minor === null ? null : Number(r.total_minor),
-        currency: r.currency,
-      })),
-    };
-  });
-
   /* -------------------------------- consent -------------------------------- */
   app.get('/consent', read, async (req) => {
     const { phone } = parse(z.object({ phone: E164 }).strict(), req.query);
@@ -353,9 +315,43 @@ export async function journeyRoutes(
     manage,
     async (req, reply) => {
       const id = parse(z.string().uuid(), req.params.id);
-      const now = new Date();
-      await withContext(db, ctx(req), async (tx) => {
+      const now = clock();
+      // If the journey is waiting on an AI call, "fast-forward" dials it now.
+      // Simulated mode only; skips ONLY the 30 min contact gap: consent, quiet
+      // hours and journey state are still enforced by the dialer.
+      const pendingCall = await withContext(db, ctx(req), async (tx) => {
         await simulatedOnly(tx, req.auth!.tenantId!);
+        const t = await tx
+          .selectFrom('call_tasks')
+          .select('id')
+          .where('journey_id', '=', id)
+          .where('target', '=', 'ai')
+          .where('status', '=', 'pending')
+          .executeTakeFirst();
+        if (t) {
+          await tx
+            .updateTable('call_tasks')
+            .set({ not_before: now, updated_at: now })
+            .where('id', '=', t.id)
+            .execute();
+          await journeyEvent(tx, req.auth!.tenantId!, id, 'fast_forwarded', { to: 'ai_call' });
+        }
+        return t;
+      });
+      if (pendingCall) {
+        const dialed = await placeAiCall(
+          db,
+          queue,
+          deps,
+          { tenantId: req.auth!.tenantId!, taskId: pendingCall.id },
+          now,
+          {
+            ignoreContactGap: true,
+          },
+        );
+        return reply.code(202).send({ status: dialed ? 'dialing' : 'not_dialed' });
+      }
+      await withContext(db, ctx(req), async (tx) => {
         const j = await tx
           .updateTable('recovery_journeys')
           .set({ next_step_at: now, updated_at: now })

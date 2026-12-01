@@ -147,8 +147,11 @@ describe('default journey: 30m SMS1 -> 2h call -> 24h SMS2 -> 72h expiry', () =>
       'sms_queued',
       'sms_sent',
       'call_routed',
+      // the dialer missed its window in this test (no tick between 12:00 and next day):
+      // it never stacks a call on top of SMS 2, it waits the 30 min gap
       'discount_issued',
       'sms_queued',
+      'call_deferred_gap',
       'sms_sent',
       'expired',
     ]);

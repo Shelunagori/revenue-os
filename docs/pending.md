@@ -41,3 +41,14 @@ Things noticed during a phase but deliberately not done. Each item names the pha
 - **Per-tenant contact frequency caps across journeys** (a customer with 3 abandoned carts gets 3 journeys). Add "one active journey per phone" or a daily cap. Phase 6.
 - **PII_PEPPER rotation** (dual-hash lookup during rotation); suppression is per tenant, so consider a platform-wide do-not-contact list.
 - **Attestation UI** in the dashboard (API only for now). Phase 6.
+
+## From Phase 4
+
+- **LLM data terms before real traffic:** Gemini free tier may use prompts for product improvement; use a paid tier / DPA (EU). Groq/Cloudflare: verify current terms. Verify default model ids (env `LLM_MODEL`) at deploy.
+- **Locale per customer:** calls use `VOICE_LANGUAGE` (en-US) for everyone; a German phone should get German STT/TTS and copy (and SMS templates). Phase 6.
+- **Warm transfer** (AI → live closer on the same call via `<Dial>`) instead of a callback task, when closers have presence/availability.
+- **Retry policy for unanswered AI calls** (today: one attempt; `no_answer` closes the task).
+- **Closer phone on profile** (today entered per bridge, not stored) + closer presence/availability.
+- **Call recording**: intentionally none (consent + storage); transcripts only.
+- **Streaming voice** (ADR-0024 triggers).
+- **Per-turn latency metrics** (STT→reply) to drive the ADR-0024 decision. Phase 7.

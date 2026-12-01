@@ -43,6 +43,7 @@ Public portfolio POC for a Founding CTO application at iSellForYou (cart recover
 - Sends are at-most-once through `outbound_messages` (unique per journey+step). Never call a provider inside a DB transaction.
 - Time-dependent code takes `now` as a parameter; tests use fixed instants.
 - Holdout journeys are never contacted but are always tracked.
+- Voice: the AI disclosure is fixed text and always first; the model only requests actions, effects go through the same consent/quiet-hours gates; no card data on calls; no voicemail.
 - Redaction erases PII everywhere; only opted-out phones survive as HMAC(pepper, phone) in `suppression_list` (ADR-0023).
 
 ## Roadmap

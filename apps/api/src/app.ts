@@ -27,11 +27,18 @@ import { journeyRoutes } from './modules/journeys/routes.js';
 import { SimulatedSmsProvider, TwilioSmsProvider } from './modules/messaging/providers.js';
 import { twilioRoutes } from './modules/messaging/routes.js';
 import { sendMessage } from './modules/messaging/send.js';
+import { createLlmProvider, type LlmProvider } from './modules/llm/providers.js';
+import { SimulatedVoiceProvider, TwilioVoiceProvider } from './modules/voice/providers.js';
+import { placeAiCall, purgeTranscripts } from './modules/voice/core.js';
+import { voiceApiRoutes } from './modules/voice/routes.js';
 
 export interface AppDeps {
   queue?: Queue;
   shopify?: ShopifyClient;
   logStream?: DestinationStream;
+  llm?: LlmProvider;
+  /** Injected clock for human-facing endpoints (tests); defaults to wall time. */
+  clock?: () => Date;
 }
 
 export async function buildApp(env: Env, deps: AppDeps = {}): Promise<FastifyInstance> {
@@ -72,7 +79,19 @@ export async function buildApp(env: Env, deps: AppDeps = {}): Promise<FastifyIns
     twilio: twilioConfigured
       ? new TwilioSmsProvider(env.TWILIO_ACCOUNT_SID, env.TWILIO_AUTH_TOKEN, env.TWILIO_FROM_NUMBER)
       : null,
+    llm: deps.llm ?? createLlmProvider(env),
+    voice: {
+      simulated: new SimulatedVoiceProvider(),
+      twilio: twilioConfigured
+        ? new TwilioVoiceProvider(
+            env.TWILIO_ACCOUNT_SID,
+            env.TWILIO_AUTH_TOKEN,
+            env.TWILIO_FROM_NUMBER,
+          )
+        : null,
+    },
   };
+  const clock = deps.clock ?? (() => new Date());
   app.addHook('onClose', async () => db.destroy());
   app.addHook('onSend', async (req, reply) => {
     reply.header('x-request-id', req.id);
@@ -113,7 +132,8 @@ export async function buildApp(env: Env, deps: AppDeps = {}): Promise<FastifyIns
       await v1.register(platformRoutes, { prefix: '/platform', db });
       await v1.register(integrationRoutes, { prefix: '/integrations', db, env, shopify });
       await v1.register(ingestionApiRoutes, { prefix: '/ingestion', db });
-      await v1.register(journeyRoutes, { db, queue, deps: journeyDeps });
+      await v1.register(journeyRoutes, { db, queue, deps: journeyDeps, clock });
+      await v1.register(voiceApiRoutes, { db, queue, deps: journeyDeps, clock });
     },
     { prefix: '/api/v1' },
   );
@@ -141,6 +161,13 @@ export async function buildApp(env: Env, deps: AppDeps = {}): Promise<FastifyIns
       sendMessage(db, journeyDeps, data as { tenantId: string; messageId: string }),
     );
     await queue.schedule(JOURNEY_QUEUES.tick, '* * * * *');
+    await queue.work(JOURNEY_QUEUES.placeCall, async (data) => {
+      await placeAiCall(db, queue, journeyDeps, data as { tenantId: string; taskId: string });
+    });
+    await queue.work(JOURNEY_QUEUES.purgeTranscripts, async () => {
+      await purgeTranscripts(db);
+    });
+    await queue.schedule(JOURNEY_QUEUES.purgeTranscripts, '17 3 * * *');
   }
   app.addHook('onClose', async () => queue.stop());
 

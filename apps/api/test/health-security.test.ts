@@ -106,6 +106,7 @@ describe('env validation', () => {
       DATABASE_URL: 'postgres://a@b/c',
       JWT_SECRET: 'x'.repeat(40),
       ENCRYPTION_KEY: Buffer.alloc(32).toString('base64'),
+      PII_PEPPER: 'p'.repeat(32),
       CORS_ORIGINS: 'https://a.com, https://b.com',
     });
     expect(env.CORS_ORIGINS).toEqual(['https://a.com', 'https://b.com']);

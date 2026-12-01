@@ -117,3 +117,29 @@ describe('RLS on Phase 3 tables', () => {
     await q.end();
   });
 });
+
+describe('RLS on Phase 4 tables', () => {
+  it('calls and call_turns are tenant-isolated; app_user cannot edit transcripts', async () => {
+    for (const t of [a, b]) {
+      const task = await ownerQuery(`SELECT id, journey_id FROM call_tasks WHERE tenant_id = $1`, [
+        t,
+      ]);
+      const c = await ownerQuery(
+        `INSERT INTO calls (tenant_id, call_task_id, journey_id, mode, provider, to_e164) VALUES ($1, $2, $3, 'ai', 'simulated', '+4915112345678') RETURNING id`,
+        [t, task.rows[0].id, task.rows[0].journey_id],
+      );
+      await ownerQuery(
+        `INSERT INTO call_turns (tenant_id, call_id, seq, speaker, text) VALUES ($1, $2, 1, 'agent', 'hi')`,
+        [t, c.rows[0].id],
+      );
+    }
+    for (const t of ['calls', 'call_turns']) {
+      const rows = (await asTenant(a, `SELECT tenant_id FROM ${t}`)).rows;
+      expect(rows.map((r) => r.tenant_id)).toEqual([a]);
+    }
+    await expect(asTenant(a, `UPDATE call_turns SET text = 'x'`)).rejects.toThrow(
+      /permission denied/,
+    );
+    await expect(asTenant(a, `DELETE FROM call_turns`)).rejects.toThrow(/permission denied/);
+  });
+});

@@ -6,6 +6,7 @@ import type { Queue } from '../../queue/queue.js';
 import type { JourneyDeps } from '../journeys/deps.js';
 import { handleInbound } from './inbound.js';
 import { verifyTwilioSignature } from './twilio-signature.js';
+import { twilioVoiceRoutes } from '../voice/routes.js';
 
 const xml = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -61,6 +62,8 @@ export async function twilioRoutes(
     }
     return params;
   };
+
+  await twilioVoiceRoutes(app, { db, queue, deps, verified });
 
   app.post('/sms', noLimit, async (req, reply) => {
     const p = verified(req);

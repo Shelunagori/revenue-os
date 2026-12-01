@@ -4,6 +4,8 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect } from 'react';
 import { IntegrationsPanel } from '../../components/IntegrationsPanel';
 import { JourneysPanel } from '../../components/JourneysPanel';
+import { CallsPanel } from '../../components/CallsPanel';
+import { HumanQueuePanel } from '../../components/HumanQueuePanel';
 import { useAuth } from '../../lib/auth';
 
 function Dashboard() {
@@ -59,6 +61,8 @@ function Dashboard() {
       {me.user.role !== 'platform_admin' && (
         <>
           <JourneysPanel />
+          <CallsPanel />
+          <HumanQueuePanel />
           <IntegrationsPanel />
         </>
       )}

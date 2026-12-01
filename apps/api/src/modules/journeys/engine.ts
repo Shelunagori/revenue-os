@@ -15,6 +15,8 @@ export const JOURNEY_QUEUES = {
   tick: 'journey.tick',
   advance: 'journey.advance',
   send: 'message.send',
+  placeCall: 'call.place',
+  purgeTranscripts: 'voice.purge_transcripts',
 } as const;
 
 const MIN = 60_000;
@@ -181,6 +183,18 @@ export async function tickJourneys(
       JOURNEY_QUEUES.send,
       { tenantId: m.tenant_id, messageId: m.id },
       { singletonKey: m.id },
+    );
+  }
+  // AI call tasks whose window opened: the dialer re-checks every gate.
+  const calls = await sql<{
+    id: string;
+    tenant_id: string;
+  }>`SELECT * FROM call_tasks_due(${now}, ${limit})`.execute(db);
+  for (const t of calls.rows) {
+    await queue.enqueue(
+      JOURNEY_QUEUES.placeCall,
+      { tenantId: t.tenant_id, taskId: t.id },
+      { singletonKey: t.id },
     );
   }
   return rows.length;
@@ -407,6 +421,8 @@ async function runStep(ctx: Ctx, step: JourneyStep): Promise<Date | null> {
           to_e164: ctx.checkout.phone_e164!,
           body,
           provider: simulated ? 'simulated' : 'twilio',
+          created_at: ctx.now,
+          updated_at: ctx.now,
         })
         .onConflict((oc) => oc.constraint('outbound_messages_step_uniq').doNothing())
         .returning('id')
@@ -446,7 +462,7 @@ async function runStep(ctx: Ctx, step: JourneyStep): Promise<Date | null> {
           not_before: ctx.now,
           not_after: windowEnd(ctx.now, g.zones) ?? ctx.now,
         })
-        .onConflict((oc) => oc.constraint('call_tasks_journey_uniq').doNothing())
+        .onConflict((oc) => oc.constraint('call_tasks_journey_target_uniq').doNothing())
         .execute();
       await event(ctx, 'call_routed', { target, reason });
       return setNext(ctx, 'sms2', following);
@@ -480,44 +496,68 @@ async function runStep(ctx: Ctx, step: JourneyStep): Promise<Date | null> {
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O/1/I confusion
 
-async function issueDiscount(ctx: Ctx): Promise<string> {
-  const existing = await ctx.tx
+/**
+ * The journey's single-use code (one per journey; SMS 2 and the call share it).
+ * Shopify-sourced checkouts with an active shop get a real Shopify discount at send time.
+ */
+export async function issueDiscountCode(
+  tx: Tx,
+  j: {
+    tenantId: string;
+    journeyId: string;
+    percent: number;
+    expiresAt: Date;
+    checkoutSource: string;
+  },
+): Promise<{ code: string; created: boolean; provider: 'shopify' | 'local' }> {
+  const existing = await tx
     .selectFrom('discount_codes')
-    .select('code')
-    .where('journey_id', '=', ctx.journey.id)
+    .select(['code', 'provider'])
+    .where('journey_id', '=', j.journeyId)
     .executeTakeFirst();
-  if (existing) return existing.code;
-  const pct = ctx.settings.discountPercent;
+  if (existing) return { code: existing.code, created: false, provider: existing.provider };
   const shopActive =
-    ctx.checkout.source === 'shopify' &&
-    !!(await ctx.tx
+    j.checkoutSource === 'shopify' &&
+    !!(await tx
       .selectFrom('shopify_shops')
       .select('id')
       .where('uninstalled_at', 'is', null)
       .executeTakeFirst());
+  const provider = shopActive ? ('shopify' as const) : ('local' as const);
   for (let attempt = 0; attempt < 5; attempt++) {
-    const code = `BACK${pct}-${Array.from(randomBytes(6), (b) => CODE_CHARS[b % CODE_CHARS.length]).join('')}`;
-    const row = await ctx.tx
+    const code = `BACK${j.percent}-${Array.from(randomBytes(6), (b) => CODE_CHARS[b % CODE_CHARS.length]).join('')}`;
+    const row = await tx
       .insertInto('discount_codes')
       .values({
-        tenant_id: ctx.tenantId,
-        journey_id: ctx.journey.id,
+        tenant_id: j.tenantId,
+        journey_id: j.journeyId,
         code,
-        percent: pct,
-        provider: shopActive ? 'shopify' : 'local',
-        expires_at: ctx.journey.expires_at,
+        percent: j.percent,
+        provider,
+        expires_at: j.expiresAt,
       })
       .onConflict((oc) => oc.constraint('discount_codes_code_uniq').doNothing())
       .returning('code')
       .executeTakeFirst();
     if (row) {
-      await event(ctx, 'discount_issued', {
-        percent: pct,
+      await journeyEvent(tx, j.tenantId, j.journeyId, 'discount_issued', {
+        percent: j.percent,
         code: row.code,
-        provider: shopActive ? 'shopify' : 'local',
+        provider,
       });
-      return row.code;
+      return { code: row.code, created: true, provider };
     }
   }
   throw new Error('could not allocate a unique discount code');
+}
+
+async function issueDiscount(ctx: Ctx): Promise<string> {
+  const r = await issueDiscountCode(ctx.tx, {
+    tenantId: ctx.tenantId,
+    journeyId: ctx.journey.id,
+    percent: ctx.settings.discountPercent,
+    expiresAt: ctx.journey.expires_at,
+    checkoutSource: ctx.checkout.source,
+  });
+  return r.code;
 }

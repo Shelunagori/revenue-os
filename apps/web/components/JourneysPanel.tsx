@@ -1,12 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import type {
-  HumanQueueResponse,
-  JourneyDetailResponse,
-  JourneyEvent,
-  JourneysResponse,
-} from '@revenue-os/shared';
+import type { JourneyDetailResponse, JourneyEvent, JourneysResponse } from '@revenue-os/shared';
 import { api, ApiError } from '../lib/api';
 import { streamJourneyEvents } from '../lib/stream';
 
@@ -29,18 +24,12 @@ export function JourneysPanel() {
   const [list, setList] = useState<JourneysResponse['journeys']>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [events, setEvents] = useState<JourneyEvent[]>([]);
-  const [queue, setQueue] = useState<HumanQueueResponse['tasks']>([]);
   const [phone, setPhone] = useState('');
   const [reply, setReply] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    const [j, q] = await Promise.all([
-      api<JourneysResponse>('/journeys?limit=20'),
-      api<HumanQueueResponse>('/human-queue'),
-    ]);
-    setList(j.journeys);
-    setQueue(q.tasks);
+    setList((await api<JourneysResponse>('/journeys?limit=20')).journeys);
   }, []);
 
   useEffect(() => {
@@ -175,27 +164,6 @@ export function JourneysPanel() {
           </button>
         </form>
         {notice && <p className="mt-3 rounded bg-slate-50 p-2 text-sm">{notice}</p>}
-      </div>
-
-      <div className="rounded-xl bg-white p-5 shadow-sm ring-1 ring-slate-200 lg:col-span-3">
-        <h2 className="font-semibold">Human closer queue</h2>
-        {queue.length === 0 ? (
-          <p className="mt-3 text-sm text-slate-500">No calls waiting.</p>
-        ) : (
-          <ul className="mt-3 space-y-1 text-sm">
-            {queue.map((t) => (
-              <li key={t.id} className="flex justify-between">
-                <span>
-                  {t.phoneMasked} · {money(t.totalMinor, t.currency)} · {t.reason}
-                </span>
-                <span className="text-slate-500">
-                  call between {new Date(t.notBefore).toLocaleTimeString()}–
-                  {new Date(t.notAfter).toLocaleTimeString()}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
       </div>
     </section>
   );

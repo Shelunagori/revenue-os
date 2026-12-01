@@ -170,6 +170,9 @@ import type { JourneyDeps } from '../src/modules/journeys/deps.js';
 import { advanceJourney, tickJourneys } from '../src/modules/journeys/engine.js';
 import { sendMessage } from '../src/modules/messaging/send.js';
 import { SimulatedSmsProvider } from '../src/modules/messaging/providers.js';
+import { FakeLlm } from '../src/modules/llm/providers.js';
+import { SimulatedVoiceProvider } from '../src/modules/voice/providers.js';
+import { placeAiCall } from '../src/modules/voice/core.js';
 import type { ShopifyClient } from '../src/modules/shopify/client.js';
 
 export class FakeShopifyClient implements ShopifyClient {
@@ -194,6 +197,8 @@ export function testJourneyDeps(over: Partial<JourneyDeps> = {}): JourneyDeps {
     shopify: new FakeShopifyClient(),
     simulated: new SimulatedSmsProvider(),
     twilio: null,
+    llm: new FakeLlm(),
+    voice: { simulated: new SimulatedVoiceProvider(), twilio: null },
     ...over,
   };
 }
@@ -210,6 +215,8 @@ export async function runJourneys(
     if (job.name === 'journey.advance')
       await advanceJourney(testDb(), queue, deps, job.data as never, now);
     else if (job.name === 'message.send') await sendMessage(testDb(), deps, job.data as never, now);
+    else if (job.name === 'call.place')
+      await placeAiCall(testDb(), queue, deps, job.data as never, now);
     else if (job.name === 'ingest.process')
       await processEvent(testDb(), job.data as never, now, { piiPepper: PII_PEPPER });
   }

@@ -149,6 +149,8 @@ export const HumanQueueResponse = z.object({
       notBefore: z.string(),
       notAfter: z.string(),
       phoneMasked: z.string(),
+      claimedBy: z.string().nullable(),
+      attempts: z.number().int(),
       totalMinor: z.number().nullable(),
       currency: z.string().nullable(),
     }),
@@ -159,3 +161,47 @@ export type HumanQueueResponse = z.infer<typeof HumanQueueResponse>;
 export const SimulateInboundBody = z
   .object({ phone: E164, body: z.string().min(1).max(1600) })
   .strict();
+
+export const CallSummary = z.object({
+  id: z.string().uuid(),
+  journeyId: z.string().uuid(),
+  mode: z.enum(['ai', 'human_bridge']),
+  provider: z.enum(['simulated', 'twilio']),
+  status: z.string(),
+  outcome: z.string().nullable(),
+  turns: z.number().int(),
+  phoneMasked: z.string(),
+  createdAt: z.string(),
+});
+export type CallSummary = z.infer<typeof CallSummary>;
+export const CallsResponse = z.object({ calls: z.array(CallSummary) });
+export type CallsResponse = z.infer<typeof CallsResponse>;
+export const CallDetailResponse = z.object({
+  call: CallSummary,
+  turns: z.array(
+    z.object({
+      seq: z.number(),
+      speaker: z.enum(['agent', 'customer', 'system']),
+      text: z.string(),
+      at: z.string(),
+    }),
+  ),
+});
+export type CallDetailResponse = z.infer<typeof CallDetailResponse>;
+export const VoiceTurnResponse = z.object({
+  say: z.string().nullable(),
+  gather: z.boolean(),
+  hangup: z.boolean(),
+});
+export type VoiceTurnResponse = z.infer<typeof VoiceTurnResponse>;
+export const ClaimResponse = z.object({
+  taskId: z.string().uuid(),
+  phone: z.string(),
+  cart: z.object({
+    totalMinor: z.number().nullable(),
+    currency: z.string().nullable(),
+    recoveryUrl: z.string().nullable(),
+  }),
+  consent: z.object({ sms: z.string(), voice: z.string() }).passthrough(),
+});
+export type ClaimResponse = z.infer<typeof ClaimResponse>;

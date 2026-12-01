@@ -198,12 +198,18 @@ export interface CallTasksTable {
   id: Generated<string>;
   tenant_id: string;
   journey_id: string;
-  target: 'ai' | 'human';
+  target: ColumnType<'ai' | 'human', 'ai' | 'human', 'ai' | 'human'>;
   reason: string;
   to_e164: string;
   status: ColumnType<'pending' | 'in_progress' | 'done' | 'cancelled', string | undefined, string>;
   not_before: Timestamp;
   not_after: Timestamp;
+  assigned_user_id: ColumnType<string | null, string | null | undefined, string | null>;
+  claimed_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  outcome: ColumnType<string | null, string | null | undefined, string | null>;
+  notes: ColumnType<string | null, string | null | undefined, string | null>;
+  attempts: ColumnType<number, number | undefined, number>;
+  completed_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
   created_at: Timestamp;
   updated_at: Timestamp;
 }
@@ -269,7 +275,52 @@ export interface SuppressionListTable {
   suppressed_at: Timestamp;
 }
 
+export interface CallsTable {
+  id: Generated<string>;
+  tenant_id: string;
+  call_task_id: string;
+  journey_id: string;
+  mode: 'ai' | 'human_bridge';
+  provider: 'simulated' | 'twilio';
+  provider_call_sid: string | null;
+  to_e164: string;
+  agent_user_id: ColumnType<string | null, string | null | undefined, string | null>;
+  status: ColumnType<
+    | 'dialing'
+    | 'ringing'
+    | 'in_progress'
+    | 'completed'
+    | 'no_answer'
+    | 'busy'
+    | 'failed'
+    | 'voicemail'
+    | 'cancelled',
+    string | undefined,
+    string
+  >;
+  answered_by: ColumnType<string | null, string | null | undefined, string | null>;
+  outcome: ColumnType<string | null, string | null | undefined, string | null>;
+  turns: ColumnType<number, number | undefined, number>;
+  answered_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  ended_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface CallTurnsTable {
+  id: Generated<string>;
+  tenant_id: string;
+  call_id: string;
+  seq: number;
+  speaker: 'agent' | 'customer' | 'system';
+  text: string;
+  created_at: Timestamp;
+  expires_at: Timestamp;
+}
+
 export interface Database {
+  calls: CallsTable;
+  call_turns: CallTurnsTable;
   consent_attestations: ConsentAttestationsTable;
   suppression_list: SuppressionListTable;
   customers: CustomersTable;

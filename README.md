@@ -1,6 +1,6 @@
 # Revenue OS
 
-The platform layer for cart recovery at 1,000+ merchants: checkout ingestion, consent-aware SMS → AI voice → human orchestration, compliance (consent, STOP, quiet hours), and a double-entry prepaid wallet. It is a portfolio POC, built in phases. **Phases 1–3 (foundation, ingestion, orchestration + compliance) are done.**
+The platform layer for cart recovery at 1,000+ merchants: checkout ingestion, consent-aware SMS → AI voice → human orchestration, compliance (consent, STOP, quiet hours), and a double-entry prepaid wallet. It is a portfolio POC, built in phases. **Phases 1–4 (foundation, ingestion, orchestration + compliance, AI voice + human closers) are done.**
 
 - Architecture: [docs/architecture.md](docs/architecture.md)
 - Decisions: [docs/adr/](docs/adr/) · [docs/decisions-log.md](docs/decisions-log.md) · [docs/pending.md](docs/pending.md)
@@ -39,6 +39,10 @@ Non-Shopify stores: see [docs/generic-webhook.md](docs/generic-webhook.md).
 Every tenant starts in **simulated mode**: the real engine (consent ledger, quiet hours, holdout, outbox) runs end to end, but SMS go to a fake provider. Watch it on the dashboard's live timeline. Use **simulate customer reply** (try `STOP` or `can I talk to a person?`) and **fast-forward** to step through a 72 h journey in a minute.
 
 Real SMS: set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER`, and point the number's inbound webhook to `<WEBHOOK_BASE_URL>/webhooks/twilio/sms`. Disable Twilio Advanced Opt-Out (we send our own confirmations). Then turn off simulated mode in the journey settings. The trial only reaches verified numbers.
+
+## AI voice and human closers
+
+At +2 h (voice consent only) the dialer calls the customer. In simulated mode, open **Calls** on the dashboard: _Answer as customer_ (or _Send to voicemail_), then talk to the agent (`yes text me the link`, `is there a discount?`, `can I talk to a person?`, `stop calling me`). The agent always opens with the automated-assistant disclosure. Its LLM is set by `LLM_PROVIDER` (`groq` default; without a key a deterministic fallback agent runs). High-value carts and "talk to a person" go to the **Human closer queue**: claim (reveals the phone), record the outcome, or bridge the call through Twilio (`HUMAN_BRIDGE_ENABLED=true`). Real calls: Twilio trial + verified numbers. See ADR-0024–0026.
 
 ## "Server is waking up"
 

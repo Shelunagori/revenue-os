@@ -4,7 +4,13 @@ import type { Tx } from '../../db/client.js';
 export type Channel = 'sms' | 'voice';
 export type ConsentAction = 'granted' | 'revoked';
 export type ConsentSource =
-  'shopify_sms_marketing' | 'shopify_checkout_attribute' | 'generic_webhook' | 'keyword' | 'manual';
+  | 'shopify_sms_marketing'
+  | 'shopify_checkout_attribute'
+  | 'generic_webhook'
+  | 'keyword'
+  | 'manual'
+  | 'voice_request'
+  | 'human_closer';
 
 export interface ConsentInput {
   phone: string;
