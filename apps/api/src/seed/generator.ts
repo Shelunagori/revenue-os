@@ -52,6 +52,8 @@ export interface MerchantSpec {
   demoLogin: boolean;
   checkouts: number;
   feeBps: number;
+  /** Carts at or above this go to a human closer (also written to tenant_settings). */
+  closerThresholdMinor: number;
 }
 
 export interface SeedResult {
@@ -142,8 +144,9 @@ export function merchantSpecs(
     ...OTHER_STORES.slice(0, nOther).map(([n, c]) => [n, c] as const),
   ];
   const r = rngFor(o.seed, 'merchants');
-  // uneven sizes: a few big stores, many small ones (sums to o.checkouts)
-  const weights = rows.map((_, i) => (i === 0 ? 1.4 : 0.4 + r() * 1.6));
+  // uneven sizes: a few big stores, many small ones (sums to o.checkouts); the demo store
+  // (index 0) is ~1.5x the average store (1.8 vs mean 1.2), big enough to read well
+  const weights = rows.map((_, i) => (i === 0 ? 1.8 : 0.4 + r() * 1.6));
   const total = weights.reduce((a, b) => a + b, 0);
   return rows.map(([name, country], i) => {
     const slug = name
@@ -161,9 +164,277 @@ export function merchantSpecs(
       platform: i === 0 || r() < 0.7 ? 'shopify' : 'generic',
       demoLogin: i === 0,
       checkouts: Math.max(20, Math.round((o.checkouts * weights[i]!) / total)),
-      feeBps: r() < 0.2 ? 1200 : 1500,
+      // the demo store uses the documented default (15%); one in five others negotiated 12%
+      feeBps: r() < 0.2 && i !== 0 ? 1200 : 1500,
+      // the demo store sells mostly accessories: $120 keeps a few big carts for the closers
+      closerThresholdMinor: i === 0 ? 12000 : 20000,
     };
   });
+}
+
+/**
+ * Stores grow: checkout density ramps up exponentially over the 60-day window,
+ * f(x) ∝ e^(GROWTH·x) on x ∈ [0, 1], i.e. about +20% week over week (a store that
+ * installed the app two months ago and is still ramping up consent collection).
+ * Stratified inverse CDF (checkout i lands in its own slice of the curve), so weekly
+ * volume follows the trend instead of noise, at exactly one random draw per checkout.
+ */
+export const GROWTH = Math.log(1.2) * (60 / 7);
+export function growthCurve(u: number, k = GROWTH): number {
+  if (k === 0) return u;
+  return Math.log(1 + u * Math.expm1(k)) / k;
+}
+
+/** Products per store category: [title, min price, max price] in minor units, optional weight (default 1). */
+type Product = readonly [string, number, number, number?];
+const CATALOGS: [RegExp, Product[]][] = [
+  [
+    /bike bells/i,
+    [
+      ['Brass Bell', 1400, 2400],
+      ['Ding-Dong Bell', 1200, 2000],
+      ['Mini Bell', 900, 1500],
+      ['Bell Gift Box', 2500, 4000],
+    ],
+  ],
+  [
+    /bike/i,
+    [
+      ['Helmet', 4500, 9000],
+      ['Front & Rear Lights', 2500, 6000],
+      ['U-Lock', 3500, 8000],
+      ['Road Bike', 59900, 99900, 0.03],
+      ['Commuter Bike', 44900, 69900, 0.04],
+      ['Saddle Bag', 2500, 4500],
+      ['Floor Pump', 3000, 5500],
+      ['Inner Tube 2-Pack', 1200, 2000],
+    ],
+  ],
+  [
+    /candle|bougies/i,
+    [
+      ['Soy Candle', 2200, 3800],
+      ['Three-Wick Candle', 3800, 5500],
+      ['Wax Melts', 1200, 1800],
+      ['Candle Snuffer', 1500, 2500],
+      ['Reed Diffuser', 2800, 4200],
+    ],
+  ],
+  [
+    /prints/i,
+    [
+      ['Art Print 12×16', 3500, 6000],
+      ['Framed Print', 9000, 16000],
+      ['Poster Set', 4500, 7000],
+      ['Postcard Pack', 1200, 2000],
+    ],
+  ],
+  [
+    /swimwear/i,
+    [
+      ['Bikini Set', 6500, 11000],
+      ['One-Piece Swimsuit', 7500, 12500],
+      ['Board Shorts', 4500, 7000],
+      ['Beach Towel', 3000, 4500],
+      ['Cover-Up', 4000, 6500],
+    ],
+  ],
+  [
+    /coffee/i,
+    [
+      ['Whole Bean 12 oz', 1600, 2200],
+      ['Espresso Blend 2 lb', 3400, 4200],
+      ['Pour-Over Kit', 3500, 6000],
+      ['Subscription Box', 4500, 6500],
+      ['Travel Mug', 2200, 3200],
+    ],
+  ],
+  [
+    /sandals/i,
+    [
+      ['Leather Sandals', 6500, 11000],
+      ['Flip-Flops', 2500, 4000],
+      ['Slide Sandals', 4500, 7000],
+      ['Sandal Care Kit', 1500, 2200],
+    ],
+  ],
+  [
+    /hot sauce/i,
+    [
+      ['Habanero Sauce', 900, 1400],
+      ['Ghost Pepper Sauce', 1100, 1600],
+      ['Hot Sauce Trio', 2800, 3800],
+      ['Chili Crisp', 1200, 1600],
+      ['Gift Crate', 4500, 6500],
+    ],
+  ],
+  [
+    /bagel/i,
+    [
+      ['Dozen Bagels', 2400, 3200],
+      ['Cream Cheese Trio', 1500, 2200],
+      ['Bagel Brunch Box', 5500, 7500],
+      ['Everything Seasoning', 800, 1200],
+    ],
+  ],
+  [
+    /pizza stone/i,
+    [
+      ['Pizza Stone 15"', 4500, 6500],
+      ['Pizza Peel', 3000, 4500],
+      ['Pizza Steel', 8500, 12000],
+      ['Rocker Cutter', 2200, 3200],
+    ],
+  ],
+  [
+    /rain gear/i,
+    [
+      ['Rain Jacket', 9500, 16000],
+      ['Waterproof Boots', 8500, 13000],
+      ['Compact Umbrella', 2500, 4000],
+      ['Rain Pants', 6000, 9000],
+    ],
+  ],
+  [
+    /trail packs/i,
+    [
+      ['Daypack 24L', 7500, 11000],
+      ['Hydration Pack', 6500, 9500],
+      ['Trekking Poles', 5500, 8500],
+      ['Rain Cover', 2000, 3000],
+    ],
+  ],
+  [
+    /guitar/i,
+    [
+      ['Acoustic Strings', 1000, 1600],
+      ['Electric Strings 3-Pack', 2200, 3000],
+      ['Capo', 1500, 2500],
+      ['Picks 12-Pack', 600, 900],
+      ['Clip-On Tuner', 1800, 2800],
+    ],
+  ],
+  [
+    /cactus/i,
+    [
+      ['Golden Barrel Cactus', 2500, 4500],
+      ['Succulent Trio', 2800, 4000],
+      ['Terracotta Pot', 1500, 3000],
+      ['Cactus Soil Mix', 1000, 1600],
+    ],
+  ],
+  [
+    /tea/i,
+    [
+      ['Earl Grey Tin', 1400, 2000],
+      ['Matcha 30 g', 2400, 3400],
+      ['Tea Sampler', 3200, 4500],
+      ['Glass Teapot', 3500, 5500],
+    ],
+  ],
+  [
+    /preserves/i,
+    [
+      ['Peach Preserves', 900, 1300],
+      ['Fig Jam', 1000, 1400],
+      ['Preserves Gift Set', 3800, 5200],
+      ['Honey Jar', 1200, 1800],
+    ],
+  ],
+  [
+    /surf/i,
+    [
+      ['Surf Wax 4-Pack', 1200, 1800],
+      ['Wax Comb', 500, 900],
+      ['Leash', 3000, 4500],
+      ['Traction Pad', 4000, 6000],
+    ],
+  ],
+  [
+    /wine/i,
+    [
+      ['Wine Aerator', 2500, 4000],
+      ['Corkscrew', 2000, 4500],
+      ['Decanter', 4500, 9000],
+      ['Wine Glasses Set of 4', 4800, 7500],
+    ],
+  ],
+  [
+    /linen/i,
+    [
+      ['Linen Sheet Set', 18000, 26000],
+      ['Duvet Cover', 14000, 22000],
+      ['Linen Napkins Set', 3800, 5500],
+      ['Throw Blanket', 9000, 14000],
+    ],
+  ],
+  [
+    /kite/i,
+    [
+      ['Delta Kite', 3500, 6000],
+      ['Stunt Kite', 8500, 14000],
+      ['Kite Line 300 ft', 1500, 2500],
+      ['Kids Kite', 2000, 3000],
+    ],
+  ],
+  [
+    /vinyl/i,
+    [
+      ['LP Record', 2200, 3500],
+      ['Record Sleeves 50', 1200, 1800],
+      ['Turntable Mat', 1800, 2800],
+      ['Record Brush', 1500, 2500],
+    ],
+  ],
+  [
+    /ceramique/i,
+    [
+      ['Stoneware Mug', 2800, 4200],
+      ['Serving Bowl', 5500, 8500],
+      ['Dinner Plate Set', 9000, 14000],
+      ['Vase', 4500, 7500],
+    ],
+  ],
+  [
+    /maple/i,
+    [
+      ['Maple Syrup 500 ml', 1600, 2400],
+      ['Maple Butter', 1200, 1800],
+      ['Maple Gift Box', 4200, 6000],
+      ['Maple Candy', 900, 1400],
+    ],
+  ],
+  [
+    /wool/i,
+    [
+      ['Wool Scarf', 4500, 7000],
+      ['Wool Blanket', 12000, 18000],
+      ['Knitting Yarn 5-Pack', 3500, 5000],
+      ['Wool Socks', 1800, 2800],
+    ],
+  ],
+];
+const GENERIC: Product[] = [
+  ['Gift Card', 2500, 10000],
+  ['Starter Kit', 3000, 6000],
+  ['Gift Set', 4000, 8000],
+  ['Refill', 1500, 3000],
+];
+export function catalogFor(storeName: string): Product[] {
+  const list = CATALOGS.find(([re]) => re.test(storeName))?.[1] ?? GENERIC;
+  // non-breaking hyphens, so "U‑Lock" never wraps as "U-" / "Lock"
+  return list.map(([t, lo, hi, w]) => [t.replace(/-/g, '\u2011'), lo, hi, w] as const);
+}
+
+/** Weighted pick with exactly one random draw (same as `pick`), so the seed keeps its shape. */
+function pickProduct(r: Rng, xs: readonly Product[]): Product {
+  const total = xs.reduce((s, p) => s + (p[3] ?? 1), 0);
+  let x = r() * total;
+  for (const p of xs) {
+    x -= p[3] ?? 1;
+    if (x < 0) return p;
+  }
+  return xs[xs.length - 1]!;
 }
 
 /* ------------------------------- customers ------------------------------- */
@@ -329,14 +600,19 @@ const SMS2_TEXT = (store: string, pct: number, code: string, until: Date, link: 
   `${store}: Still thinking it over? Here is ${pct}% off, one use, valid until ${until.toISOString().slice(0, 10)}: ${code} ${link} Reply STOP to opt out.`;
 
 /** Builds every row for one merchant. Pure apart from `now`. */
-export function simulateMerchant(m: MerchantSpec, o: SeedOptions, linkBase: string): Rows {
+export function simulateMerchant(
+  m: MerchantSpec,
+  o: SeedOptions,
+  linkBase: string,
+  variant = 0,
+): Rows {
   const rows = emptyRows();
-  const r = rngFor(o.seed, 'm', m.index);
+  const r = rngFor(o.seed, variant ? `m${variant}` : 'm', m.index);
   const now = o.now;
   const start = new Date(now.getTime() - 60 * DAY);
   const attestedAt = new Date(now.getTime() - 120 * DAY);
   const holdoutPct = 10;
-  const thresholdMinor = 20000;
+  const thresholdMinor = m.closerThresholdMinor;
 
   // customers: repeat buyers exist (pool smaller than checkouts)
   const usedPhones = new Set<string>();
@@ -368,18 +644,13 @@ export function simulateMerchant(m: MerchantSpec, o: SeedOptions, linkBase: stri
   const planned: Planned[] = [];
   const zonesOf = (c: Customer) =>
     candidateZones({ phoneE164: c.phone, countryCode: c.countryCode, province: c.province });
-  const PRODUCTS = [
-    'Classic',
-    'Everyday',
-    'Signature',
-    'Limited Edition',
-    'Starter Kit',
-    'Gift Set',
-    'Refill Pack',
-  ];
+  const catalog = catalogFor(m.name);
   for (let i = 0; i < m.checkouts; i++) {
     const c = pick(r, pool);
-    let t0 = new Date(start.getTime() + r() * (now.getTime() - start.getTime() - 5 * MIN));
+    let t0 = new Date(
+      start.getTime() +
+        growthCurve((i + r()) / m.checkouts) * (now.getTime() - start.getTime() - 5 * MIN),
+    );
     const z = zonesOf(c);
     if (z.length && !isAllowedAt(t0, z) && chance(r, 0.7)) {
       const n = nextAllowedAt(t0, z);
@@ -387,9 +658,13 @@ export function simulateMerchant(m: MerchantSpec, o: SeedOptions, linkBase: stri
     }
     const lines = 1 + Math.floor(r() * 3);
     const items = Array.from({ length: lines }, () => {
-      const unit = Math.round(Math.exp(between(r, Math.log(1500), Math.log(16000))));
+      // same two draws per line as before (price position, product), so the rest of the
+      // seed keeps its shape; the price band now belongs to the product
+      const u = r();
+      const [title, lo, hi] = pickProduct(r, catalog);
+      const unit = Math.round(Math.exp(Math.log(lo) + u * (Math.log(hi) - Math.log(lo))));
       return {
-        title: `${pick(r, PRODUCTS)} ${m.name.split(' ').slice(-2, -1)[0] ?? 'Item'}`,
+        title,
         quantity: 1 + (chance(r, 0.2) ? 1 : 0),
         unit_price_minor: unit,
       };
@@ -643,6 +918,7 @@ export function simulateMerchant(m: MerchantSpec, o: SeedOptions, linkBase: stri
               is_bot: false,
               clicked_at: clickAt,
             });
+            ev('link_clicked', clickAt, { step });
             if (!evidence.click) evidence.click = clickAt;
             if (chance(r, 0.42)) {
               const buy = new Date(clickAt.getTime() + between(r, 2 * MIN, 20 * HOUR));
@@ -1315,6 +1591,7 @@ async function writeMerchant(db: Db, m: MerchantSpec, o: SeedOptions, rows: Rows
         tenant_id: m.tenantId,
         simulated_mode: true,
         fee_bps: m.feeBps,
+        human_threshold_minor: m.closerThresholdMinor,
         holdout_percent: 10,
         billing_currency: 'USD',
       })
@@ -1473,6 +1750,35 @@ async function seedFxHistory(db: Db, o: SeedOptions) {
   });
 }
 
+/** Credited order value per 7-day window back from `now` (0 = this week). */
+export function weeklyRecovered(rows: Rows, now: Date, week: number): number {
+  const lo = now.getTime() - (week + 1) * 7 * DAY;
+  const hi = now.getTime() - week * 7 * DAY;
+  return rows.credits
+    .filter((c) => c.status === 'credited' && c.evaluated_at)
+    .filter((c) => {
+      const t = new Date(c.evaluated_at as Date | string).getTime();
+      return t >= lo && t < hi;
+    })
+    .reduce((s, c) => s + Number(c.order_amount_billing_minor ?? 0), 0);
+}
+
+/**
+ * The one-click demo store tells a growth story: its headline ("recovered this
+ * week") must be up on last week, and its closer queue must not be empty. The ramp makes that likely; order values are
+ * noisy, so we try up to 20 deterministic variants of the same store and keep the
+ * first that is up. Every variant is a full, verifier-checked simulation.
+ */
+export function simulateDemoMerchant(m: MerchantSpec, o: SeedOptions, linkBase: string): Rows {
+  // A good demo variant: this week is up on last week, and the closer queue is not empty.
+  const good = (rows: Rows) =>
+    weeklyRecovered(rows, o.now, 0) > weeklyRecovered(rows, o.now, 1) &&
+    rows.tasks.filter((t) => t.target === 'human' && t.status === 'pending').length >= 2;
+  let rows = simulateMerchant(m, o, linkBase);
+  for (let v = 1; v <= 20 && !good(rows); v++) rows = simulateMerchant(m, o, linkBase, v);
+  return rows;
+}
+
 export function linkBaseFrom(env: { LINK_BASE_URL?: string; WEBHOOK_BASE_URL: string }) {
   return env.LINK_BASE_URL ?? env.WEBHOOK_BASE_URL;
 }
@@ -1485,7 +1791,12 @@ export async function seedMerchant(
   linkBase = 'http://localhost:4000',
 ) {
   await ensureIdentity(db, m, o);
-  await writeMerchant(db, m, o, simulateMerchant(m, o, linkBase));
+  await writeMerchant(
+    db,
+    m,
+    o,
+    m.demoLogin ? simulateDemoMerchant(m, o, linkBase) : simulateMerchant(m, o, linkBase),
+  );
 }
 
 export async function seedPlatform(
@@ -1671,6 +1982,13 @@ export async function verifySeed(
         tx,
       );
       if (orphan.rows[0]!.n) f(`${orphan.rows[0]!.n} pending call tasks on ended journeys`);
+      // nothing is overdue at seed time: every live journey's next step is now or later
+      const overdue = await sql<{ n: number }>`
+        SELECT count(*)::int AS n FROM recovery_journeys
+        WHERE status IN ('scheduled', 'active', 'holdout') AND next_step_at < ${new Date(now.getTime() - 60_000)}`.execute(
+        tx,
+      );
+      if (overdue.rows[0]!.n) f(`${overdue.rows[0]!.n} live journeys with a next step in the past`);
     });
   }
   return {

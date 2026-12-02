@@ -17,6 +17,7 @@ const call = (status: string) => ({
   turns: 0,
   phoneMasked: '+49*******678',
   createdAt: '2026-12-01T12:01:00Z',
+  shopper: { firstName: 'Maria', itemCount: 2, items: ['Classic Bike', 'Helmet'] },
 });
 
 beforeEach(() => {
@@ -56,7 +57,7 @@ describe('CallsPanel (simulated voice)', () => {
       return json(404, {});
     });
     render(<CallsPanel />);
-    fireEvent.click(await screen.findByText('+49*******678'));
+    fireEvent.click(await screen.findByText('Maria, 2 items'));
     fireEvent.click(await screen.findByRole('button', { name: /answer as customer/i }));
     expect(await screen.findByText(/automated assistant/)).toBeTruthy();
     fireEvent.change(screen.getByLabelText(/customer says/i), {
@@ -81,7 +82,7 @@ describe('CallsPanel (simulated voice)', () => {
       return json(404, {});
     });
     render(<CallsPanel />);
-    fireEvent.click(await screen.findByText('+49*******678'));
+    fireEvent.click(await screen.findByText('Maria, 2 items'));
     fireEvent.click(await screen.findByRole('button', { name: /voicemail/i }));
     await waitFor(() =>
       expect(
@@ -107,6 +108,7 @@ describe('HumanQueuePanel', () => {
     attempts: 0,
     totalMinor: 25000,
     currency: 'EUR',
+    shopper: { firstName: 'Maria', itemCount: 2, items: ['Classic Bike', 'Helmet'] },
   };
 
   function route(bridge: boolean) {
@@ -179,6 +181,7 @@ describe('plain-language labels', () => {
               notAfter: '2026-12-01T20:00:00Z',
               phoneMasked: '+49*******678',
               claimedBy: null,
+              shopper: { firstName: 'Maria', itemCount: 2, items: ['Classic Bike'] },
               attempts: 0,
               totalMinor: 25000,
               currency: 'EUR',
@@ -201,3 +204,139 @@ describe('plain-language labels', () => {
 function cleanupAndRender() {
   render(<HumanQueuePanel />);
 }
+
+describe('UI review: calls open on load, closers are cards', () => {
+  it('the first call is opened automatically, so a transcript is visible without clicking', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/calls'))
+        return json(200, { calls: [{ ...call('completed'), outcome: 'link_sent', turns: 1 }] });
+      if (url.endsWith(`/calls/${C1}`))
+        return json(200, {
+          call: { ...call('completed'), outcome: 'link_sent' },
+          turns: [
+            { seq: 1, speaker: 'agent', text: 'Hi, this is an automated assistant.', at: '' },
+          ],
+        });
+      return json(404, {});
+    });
+    render(<CallsPanel />);
+    expect(await screen.findByText('Hi, this is an automated assistant.')).toBeTruthy();
+  });
+
+  it('a closer card shows the shopper, cart items, time left and a big Claim button', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-01T15:00:00Z'));
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/human-queue'))
+        return json(200, {
+          tasks: [
+            {
+              id: T1,
+              journeyId: C1,
+              reason: 'customer_request',
+              status: 'pending',
+              notBefore: '2026-12-01T14:00:00Z',
+              notAfter: '2026-12-01T20:00:00Z',
+              phoneMasked: '+1*******123',
+              claimedBy: null,
+              attempts: 0,
+              totalMinor: 31900,
+              currency: 'USD',
+              shopper: { firstName: 'Maria', itemCount: 3, items: ['2 × Classic Bike', 'Helmet'] },
+            },
+          ],
+        });
+      if (url.endsWith('/settings/features')) return json(200, { humanBridge: false });
+      return json(404, {});
+    });
+    render(<HumanQueuePanel />);
+    expect(await screen.findByText('Maria')).toBeTruthy();
+    expect(screen.getByText('Asked for a person')).toBeTruthy();
+    expect(screen.getByText(/\$319\.00 cart, 3 items/)).toBeTruthy();
+    expect(screen.getByText('2 × Classic Bike, Helmet')).toBeTruthy();
+    expect(screen.getByText(/closes in 5 h/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Claim call with Maria' })).toBeTruthy();
+  });
+});
+
+describe('UI review round 2: calls and closers', () => {
+  const C2 = '00000000-0000-0000-0000-0000000000c2';
+  it('opens the first call where the shopper talked (a positive one before a stop request); a voicemail call shows one line, not an empty box', async () => {
+    const vm = { ...call('voicemail'), outcome: 'voicemail_hangup', turns: 0 };
+    const talkedCall = { ...call('completed'), id: C2, outcome: 'link_sent', turns: 4 };
+    const stopCall = {
+      ...call('completed'),
+      id: '00000000-0000-0000-0000-0000000000c3',
+      outcome: 'opted_out',
+      turns: 3,
+    };
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/calls')) return json(200, { calls: [vm, stopCall, talkedCall] });
+      if (url.endsWith(`/calls/${C2}`))
+        return json(200, {
+          call: talkedCall,
+          turns: [{ seq: 1, speaker: 'customer', text: 'Yes, text me the link.', at: '' }],
+        });
+      if (url.endsWith(`/calls/${C1}`)) return json(200, { call: vm, turns: [] });
+      return json(404, {});
+    });
+    render(<CallsPanel />);
+    expect(await screen.findByText('Yes, text me the link.')).toBeTruthy();
+    fireEvent.click(screen.getAllByText('Voicemail, we hung up')[0]!);
+    expect(
+      await screen.findByText('Voicemail answered, so we hung up without leaving a message.'),
+    ).toBeTruthy();
+  });
+
+  it('closers: open call windows first; a closed window gets an outline button and "Opens 9:00 AM their time"', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-02T03:00:00Z')); // 10 PM in New York, 7 PM in LA
+    const base = {
+      journeyId: C1,
+      reason: 'cart_above_threshold',
+      status: 'pending',
+      phoneMasked: '+1*******123',
+      claimedBy: null,
+      attempts: 0,
+      totalMinor: 31900,
+      currency: 'USD',
+    };
+    const closedNy = {
+      ...base,
+      id: T1,
+      notBefore: '2026-12-01T14:00:00Z',
+      notAfter: '2026-12-02T02:00:00Z',
+      shopper: { firstName: 'Nora', itemCount: 1, items: ['Helmet'], timeZone: 'America/New_York' },
+    };
+    const openLa = {
+      ...base,
+      id: '00000000-0000-0000-0000-0000000000d2',
+      notBefore: '2026-12-01T17:00:00Z',
+      notAfter: '2026-12-02T05:00:00Z',
+      shopper: {
+        firstName: 'Liam',
+        itemCount: 1,
+        items: ['U-Lock'],
+        timeZone: 'America/Los_Angeles',
+      },
+    };
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/human-queue')) return json(200, { tasks: [closedNy, openLa] });
+      if (url.endsWith('/settings/features')) return json(200, { humanBridge: false });
+      return json(404, {});
+    });
+    render(<HumanQueuePanel />);
+    const buttons = await screen.findAllByRole('button', { name: /^Claim call with/ });
+    expect(buttons.map((b) => b.getAttribute('aria-label'))).toEqual([
+      'Claim call with Liam',
+      'Claim call with Nora',
+    ]);
+    expect(buttons[0]!.className).toMatch(/btn-primary/);
+    expect(buttons[1]!.className).toMatch(/btn-quiet/);
+    expect(screen.getByText('Opens 9:00 AM their time')).toBeTruthy();
+  });
+});

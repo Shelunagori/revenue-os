@@ -1,19 +1,33 @@
 'use client';
 
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import type { JourneyDetailResponse, JourneyEvent, JourneysResponse } from '@revenue-os/shared';
 import { api, ApiError } from '../lib/api';
 import { streamJourneyEvents } from '../lib/stream';
+import { EVENT_ICON, Icon, journeyChip, shopperLine } from './ui';
+import { contactTime, shopperTime } from '../lib/shopper-time';
 
-const STATUS_LABEL: Record<string, string> = {
-  scheduled: 'Waiting',
-  active: 'Working on it',
-  holdout: 'Holdout',
-  recovered: 'Recovered',
-  expired: 'Ended, no order',
-  opted_out: 'Opted out',
-  cancelled: 'Bought first',
+/** Why a step was skipped, in plain words (from the engine's gate reasons). */
+const SKIP_REASON: Record<string, string> = {
+  no_sms_consent: 'no SMS consent',
+  no_voice_consent: 'no consent to calls',
+  no_phone: 'no phone number',
+  unknown_timezone: "we can't tell their time zone",
+  quiet_hours: 'outside 9 am to 9 pm their time',
+  wallet_empty: 'wallet empty',
+  purchased_before_start: 'they bought before we started',
 };
+
+/** Timeline label; a skipped step always says which step and why. */
+function eventLabel(e: { type: string; detail: Record<string, unknown> }) {
+  if (e.type === 'step_skipped') {
+    const step = STEP_LABEL[String(e.detail.step)] ?? 'Step';
+    const why = SKIP_REASON[String(e.detail.reason)] ?? String(e.detail.reason ?? 'not allowed');
+    return `Skipped ${step.toLowerCase()}: ${why}`;
+  }
+  return EVENT_LABEL[e.type] ?? e.type;
+}
+
 const STEP_LABEL: Record<string, string> = {
   start: 'First text',
   sms1: 'First text',
@@ -42,6 +56,7 @@ const EVENT_LABEL: Record<string, string> = {
   call_deferred_quiet_hours: 'Call waits for 9 am',
   call_cancelled: 'Call cancelled',
   discount_issued: 'Code issued',
+  link_clicked: 'Opened the cart link',
   reply_received: 'Shopper replied',
   opted_out: 'Shopper opted out',
   human_requested: 'Asked for a person',
@@ -54,16 +69,6 @@ const EVENT_LABEL: Record<string, string> = {
   paused_wallet_empty: 'Paused: wallet empty',
   fast_forwarded: 'Skipped ahead (demo)',
   checkout_merged: 'Another cart merged in',
-};
-
-const STATUS: Record<string, string> = {
-  scheduled: 'bg-mist text-slate-700',
-  active: 'bg-moss-soft text-pine',
-  holdout: 'bg-amber-50 text-amber-700',
-  recovered: 'bg-moss-soft text-pine',
-  expired: 'bg-mist text-sage',
-  opted_out: 'bg-amber-soft text-alert',
-  cancelled: 'bg-mist text-sage',
 };
 
 const money = (minor: number | null, currency: string | null) =>
@@ -79,12 +84,45 @@ export function JourneysPanel() {
   const [reply, setReply] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
 
+  // A full-story example cart pinned above the live list when none of the latest has one.
+  const pinned = useRef<JourneysResponse['journeys'][number] | null>(null);
   const load = useCallback(async () => {
-    setList((await api<JourneysResponse>('/journeys?limit=20')).journeys);
+    const journeys = (await api<JourneysResponse>('/journeys?limit=20')).journeys;
+    const p = pinned.current;
+    setList(p && !journeys.some((j) => j.id === p.id) ? [p, ...journeys] : journeys);
+    return journeys;
   }, []);
 
+  // Open a cart with a story on load, so the timeline is never empty.
   useEffect(() => {
-    load().catch(() => undefined);
+    load()
+      .then(async (js) => {
+        // Prefer a cart with the whole story: a text, a human click and a call; then one we
+        // are working on, a recovered one, any contactable one (holdout carts are near-empty).
+        const contactable = (j: (typeof js)[number]) => !j.isHoldout && !!j.checkout.phoneMasked;
+        const full = (j: (typeof js)[number]) =>
+          j.contacts.texts > 0 && j.contacts.clicks > 0 && j.contacts.calls > 0;
+        let example = js.find(full);
+        if (!example) {
+          // none of the latest carts has the whole story yet: pin a recent recovered one
+          const done = await api<JourneysResponse>('/journeys?status=recovered&limit=50')
+            .then((r) => r.journeys)
+            .catch(() => [] as JourneysResponse['journeys']); // optional: fall back below
+          example = done.find(full);
+          if (example) {
+            pinned.current = example;
+            setList([example, ...js]);
+          }
+        }
+        const first =
+          example ??
+          js.find((j) => contactable(j) && j.status === 'active') ??
+          js.find((j) => contactable(j) && j.status === 'recovered') ??
+          js.find(contactable) ??
+          js[0];
+        if (first) return open(first.id);
+      })
+      .catch(() => undefined);
   }, [load]);
 
   // Live: events for the open journey are appended; the list reloads at most every 3 s.
@@ -120,9 +158,17 @@ export function JourneysPanel() {
   async function simulateReply(e: FormEvent) {
     e.preventDefault();
     try {
+      // Typed number wins; otherwise reply as the selected cart's shopper (the server
+      // resolves the phone, so the browser never sees it).
+      const who = phone.trim()
+        ? { phone: phone.trim() }
+        : selected
+          ? { journeyId: selected }
+          : null;
+      if (!who) return setNotice('Pick a cart or type a phone number.');
       const r = await api<{ reply: string | null }>('/simulator/inbound', {
         method: 'POST',
-        body: JSON.stringify({ phone: phone.trim(), body: reply }),
+        body: JSON.stringify({ ...who, body: reply }),
       });
       setNotice(r.reply ?? 'Reply received.');
       setReply('');
@@ -141,38 +187,45 @@ export function JourneysPanel() {
     }
   }
 
+  const current = list.find((j) => j.id === selected);
   return (
     <section className="mt-10 grid gap-6 lg:grid-cols-3">
-      <div className="lg:col-span-2">
+      <div className="card lg:col-span-2">
         <h2 className="section-title">Recovery journeys</h2>
-        <table className="mt-3 w-full text-left text-sm">
-          <thead className="text-sage">
+        <table className="data-table mt-3">
+          <thead>
             <tr>
-              <th className="py-1">Checkout</th>
-              <th>Phone</th>
+              <th>Shopper</th>
               <th>Cart</th>
               <th>Status</th>
-              <th>Next</th>
+              <th className="hidden sm:table-cell">Next</th>
             </tr>
           </thead>
           <tbody>
             {list.map((j) => (
               <tr
                 key={j.id}
-                className={`cursor-pointer border-t border-line ${selected === j.id ? 'bg-moss-soft' : ''}`}
+                className={`cursor-pointer hover:bg-mist ${selected === j.id ? 'row-selected' : ''}`}
                 onClick={() => open(j.id)}
+                aria-selected={selected === j.id}
               >
-                <td className="py-1">{j.checkout.externalId}</td>
-                <td>{j.checkout.phoneMasked ?? '—'}</td>
-                <td>{money(j.checkout.totalMinor, j.checkout.currency)}</td>
                 <td>
-                  <span className={`rounded px-1.5 py-0.5 text-xs ${STATUS[j.status] ?? ''}`}>
-                    {j.isHoldout ? STATUS_LABEL.holdout : (STATUS_LABEL[j.status] ?? j.status)}
-                  </span>
+                  <span className="font-medium">{shopperLine(j.shopper)}</span>
+                  <span className="block text-xs text-sage">{j.checkout.externalId}</span>
                 </td>
-                <td className="text-sage">
+                <td className="tabular-nums">
+                  {money(j.checkout.totalMinor, j.checkout.currency)}
+                </td>
+                <td>{journeyChip(j.status, j.isHoldout)}</td>
+                <td className="hidden text-sage sm:table-cell">
                   {j.nextStep
-                    ? `${STEP_LABEL[j.nextStep] ?? j.nextStep}, ${j.nextStepAt ? new Date(j.nextStepAt).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }) : ''}`
+                    ? `${STEP_LABEL[j.nextStep] ?? j.nextStep} · ${
+                        !j.nextStepAt
+                          ? ''
+                          : j.nextStep === 'expire'
+                            ? shopperTime(j.nextStepAt, j.shopper.timeZone)
+                            : contactTime(j.nextStepAt, j.shopper.timeZone)
+                      }`
                     : '—'}
                 </td>
               </tr>
@@ -181,32 +234,55 @@ export function JourneysPanel() {
         </table>
       </div>
 
-      <div>
-        <h2 className="section-title">Timeline</h2>
-        {!selected && <p className="mt-3 text-sm text-sage">Select a journey.</p>}
-        <ol className="mt-3 space-y-1 text-sm">
-          {events.map((e) => (
-            <li key={e.id} className="flex justify-between gap-2">
-              <span>{EVENT_LABEL[e.type] ?? e.type}</span>
-              <span className="text-sage">{new Date(e.createdAt).toLocaleTimeString()}</span>
-            </li>
-          ))}
-        </ol>
-        {selected && (
-          <button onClick={fastForward} className="mt-4 btn-quiet">
-            Fast-forward next step
-          </button>
-        )}
-        <form onSubmit={simulateReply} className="mt-4 space-y-2 border-t border-line pt-4">
-          <p className="text-sm font-medium text-pine">Reply as the shopper (demo)</p>
+      <div className="space-y-6">
+        <div className="card">
+          <h2 className="section-title">Timeline</h2>
+          {current && (
+            <p className="mt-1 text-sm text-sage">
+              {shopperLine(current.shopper)},{' '}
+              {money(current.checkout.totalMinor, current.checkout.currency)}
+            </p>
+          )}
+          {!selected && <p className="mt-3 text-sm text-sage">Select a journey.</p>}
+          <ol className="mt-4 space-y-3 border-l border-line pl-4 text-sm">
+            {events.map((e) => {
+              const I = EVENT_ICON[e.type];
+              return (
+                <li key={e.id} className="relative">
+                  <span className="absolute -left-[27px] top-0 grid h-5 w-5 place-items-center rounded-full border border-line bg-white text-moss">
+                    {I && <Icon of={I} className="h-3 w-3" />}
+                  </span>
+                  <span className="block">{eventLabel(e)}</span>
+                  <span className="block text-xs text-sage">
+                    {shopperTime(e.createdAt, current?.shopper.timeZone ?? null)}
+                  </span>
+                </li>
+              );
+            })}
+          </ol>
+          {selected && (
+            <button onClick={fastForward} className="mt-5 btn-quiet">
+              Fast-forward next step
+            </button>
+          )}
+        </div>
+        <form onSubmit={simulateReply} className="card space-y-3">
+          <p className="font-medium text-pine">Reply as the shopper (demo)</p>
           <label className="block text-sm">
             Customer phone
             <input
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
-              placeholder="+4915112345678"
-              className="mt-1 w-full rounded-lg border border-line px-2 py-1"
+              placeholder={
+                current?.checkout.phoneMasked
+                  ? `${current.shopper.firstName ?? 'Selected cart'}, ${current.checkout.phoneMasked}`
+                  : '+13055550123'
+              }
+              className="field mt-1 w-full py-1.5"
             />
+            <span className="mt-1 block text-xs text-sage">
+              Leave empty to reply as the selected cart&apos;s shopper.
+            </span>
           </label>
           <label className="block text-sm">
             Customer reply
@@ -214,12 +290,12 @@ export function JourneysPanel() {
               value={reply}
               onChange={(e) => setReply(e.target.value)}
               placeholder="STOP / can I talk to a person?"
-              className="mt-1 w-full rounded-lg border border-line px-2 py-1"
+              className="field mt-1 w-full py-1.5"
             />
           </label>
           <button className="btn-primary">Send reply</button>
+          {notice && <p className="rounded-lg bg-mist p-2 text-sm">{notice}</p>}
         </form>
-        {notice && <p className="mt-3 rounded bg-mist p-2 text-sm">{notice}</p>}
       </div>
     </section>
   );

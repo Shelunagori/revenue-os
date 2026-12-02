@@ -77,3 +77,5 @@ Things noticed during a phase but deliberately not done. Each item names the pha
 - **Split worker service + data retention/partitioning** (docs/scaling.md §2, §4).
 - **`dedupeEquivalent` (quiet-hours.ts) reads the current year from the wall clock** to group zones by their Jan/Jul offsets. Not time-of-day dependent; it should take `now` like the rest of the module.
 - **Clock-matrix CI job**: run `FAKE_NOW=… pnpm test` at night/evening/DST instants in CI (local only for now; Postgres `now()` is not shifted by the shim).
+- **Overview API has no shared Zod schema** (type lives in the web component); move it to `packages/shared` like the other contracts.
+- **Shopper time zone for multi-zone numbers**: lists show the first zone the gate checks; a shopper with an unknown state in a multi-zone country may see a label off by an hour or two (the gate itself checks all zones).

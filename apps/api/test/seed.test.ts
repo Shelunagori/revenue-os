@@ -304,6 +304,17 @@ describe('ops helpers folded in from pending', () => {
   });
 });
 
+// Seed properties: runs before the demo-isolation tests, which drive the engine over demo data.
+describe('closer queue realism', () => {
+  it('no closer task is left pending on a journey that already ended', async () => {
+    const n = (
+      await ownerQuery(`SELECT count(*)::int AS n FROM call_tasks t JOIN recovery_journeys j ON j.id = t.journey_id
+      WHERE t.status IN ('pending','in_progress') AND j.status NOT IN ('scheduled','active','holdout')`)
+    ).rows[0].n;
+    expect(n).toBe(0);
+  });
+});
+
 describe('demo isolation guarantees', () => {
   it('creation layer: the app stores only simulated sends/calls for a demo tenant (DB trigger disabled), even with simulated mode off and Twilio configured', async () => {
     const { TwilioSmsProvider } = await import('../src/modules/messaging/providers.js');
@@ -571,12 +582,175 @@ describe('demo isolation guarantees', () => {
   }, 60_000);
 });
 
-describe('closer queue realism', () => {
-  it('no closer task is left pending on a journey that already ended', async () => {
-    const n = (
-      await ownerQuery(`SELECT count(*)::int AS n FROM call_tasks t JOIN recovery_journeys j ON j.id = t.journey_id
-      WHERE t.status IN ('pending','in_progress') AND j.status NOT IN ('scheduled','active','holdout')`)
-    ).rows[0].n;
-    expect(n).toBe(0);
+describe('demo store story (UI review)', () => {
+  it('the demo store recovers more this week than last week, whatever the reset time (incl. DST days)', async () => {
+    const g = await import('../src/seed/generator.js');
+    for (const iso of [
+      '2026-12-02T03:00:00Z',
+      '2026-12-02T20:30:00Z',
+      '2027-03-14T07:30:00Z',
+      '2027-11-07T06:30:00Z',
+    ]) {
+      const o = {
+        ...g.DEFAULT_SEED,
+        now: new Date(iso),
+        piiPepper: PII_PEPPER,
+        encryptionKey: ENCRYPTION_KEY,
+      };
+      const m = g.merchantSpecs(o)[0]!;
+      const rows = g.simulateDemoMerchant(m, o, 'https://api.test');
+      expect(g.weeklyRecovered(rows, o.now, 0), iso).toBeGreaterThan(
+        g.weeklyRecovered(rows, o.now, 1),
+      );
+    }
+  }, 120_000);
+
+  it('the demo store bills the documented default fee (15%)', async () => {
+    const g = await import('../src/seed/generator.js');
+    const o = { ...g.DEFAULT_SEED, now: NOW, piiPepper: PII_PEPPER, encryptionKey: ENCRYPTION_KEY };
+    expect(g.merchantSpecs(o)[0]!.feeBps).toBe(1500);
+    expect(
+      (
+        await ownerQuery(
+          `SELECT DISTINCT c.fee_bps FROM credits c JOIN users u ON u.tenant_id = c.tenant_id WHERE u.email = 'demo@revenue-os.dev' AND c.fee_bps IS NOT NULL`,
+        )
+      ).rows,
+    ).toEqual([{ fee_bps: 1500 }]);
+  });
+});
+
+describe('overview funnel reads in order (UI review)', () => {
+  it('splits bought orders by their strongest evidence, and bought-via-link never exceeds clicked', async () => {
+    const m = (
+      await app.inject({ method: 'POST', url: '/api/v1/auth/demo', payload: { as: 'merchant' } })
+    ).json();
+    const f = (
+      await app.inject({
+        method: 'GET',
+        url: '/api/v1/overview',
+        headers: { authorization: `Bearer ${m.accessToken}` },
+      })
+    ).json().funnel;
+    expect(f.viaLink + f.viaCode + f.viaCall).toBe(f.recovered);
+    expect(f.viaLink).toBeLessThanOrEqual(f.clicked);
+    expect(f.clicked).toBeLessThanOrEqual(f.contacted);
+    expect(f.contacted).toBeLessThanOrEqual(f.journeys);
+    expect(f.viaLink).toBeGreaterThan(0);
+  });
+});
+
+describe('lists show the shopper, not contact data (UI review)', () => {
+  it('journeys, calls and closer tasks carry a first name and cart contents', async () => {
+    const m = (
+      await app.inject({ method: 'POST', url: '/api/v1/auth/demo', payload: { as: 'merchant' } })
+    ).json();
+    const get = async (url: string) =>
+      (
+        await app.inject({
+          method: 'GET',
+          url,
+          headers: { authorization: `Bearer ${m.accessToken}` },
+        })
+      ).json();
+    const { journeys } = await get('/api/v1/journeys?limit=20');
+    const { calls } = await get('/api/v1/calls');
+    const { tasks } = await get('/api/v1/human-queue');
+    for (const s of [...journeys, ...calls, ...tasks].map((x) => x.shopper)) {
+      expect(s.firstName).toMatch(/^[A-Z][a-z]+$/);
+      expect(s.itemCount).toBeGreaterThan(0);
+      expect(s.items.length).toBeGreaterThan(0);
+      expect(s.timeZone).toMatch(/^(America|Pacific)\/[A-Za-z_]+/); // the zone quiet hours checks
+      expect(JSON.stringify(s)).not.toMatch(/\+\d{6,}|@/); // no phone or email
+    }
+    expect(journeys.length && calls.length && tasks.length).toBeTruthy();
+  });
+});
+
+describe('seed products fit the store (UI review round 2)', () => {
+  it('every store sells products from its own category, never generated names like "Refill Pack Bike"', async () => {
+    const g = await import('../src/seed/generator.js');
+    const o = { ...g.DEFAULT_SEED, now: NOW, piiPepper: PII_PEPPER, encryptionKey: ENCRYPTION_KEY };
+    expect(g.catalogFor('Brickell Bike Supply').map(([t]) => t)).toEqual(
+      expect.arrayContaining(['Helmet', 'Front & Rear Lights', 'U\u2011Lock', 'Road Bike']),
+    );
+    const titles = new Set(
+      (
+        await ownerQuery(`SELECT DISTINCT li->>'title' AS t FROM checkouts c, jsonb_array_elements(c.line_items) li
+          JOIN tenants tn ON true WHERE tn.id = c.tenant_id AND tn.name = 'Brickell Bike Supply'`)
+      ).rows.map((r) => r.t as string),
+    );
+    const bike = new Set(g.catalogFor('Brickell Bike Supply').map(([t]) => t));
+    expect(titles.size).toBeGreaterThan(3);
+    for (const t of titles) expect(bike.has(t), t).toBe(true);
+    // the old generator glued a generic word to a store word ("Refill Pack Bike")
+    const OLD =
+      /^(Classic|Everyday|Signature|Limited Edition|Starter Kit|Gift Set|Refill Pack) \S+$/;
+    for (const m of g.merchantSpecs(o))
+      for (const [t] of g.catalogFor(m.name)) expect(t, m.name).not.toMatch(OLD);
+  });
+});
+
+describe('UI review round 3: realistic demo size, story and names', () => {
+  it('the demo store is ~1.5-2x an average store (revenue and carts) and still up week over week', async () => {
+    const g = await import('../src/seed/generator.js');
+    for (const iso of ['2026-12-01T19:40:00Z', '2027-03-14T07:30:00Z']) {
+      const o = {
+        ...g.DEFAULT_SEED,
+        now: new Date(iso),
+        piiPepper: PII_PEPPER,
+        encryptionKey: ENCRYPTION_KEY,
+      };
+      const specs = g.merchantSpecs(o);
+      const month = (rows: Parameters<typeof g.weeklyRecovered>[0]) =>
+        [0, 1, 2, 3].reduce((s, w) => s + g.weeklyRecovered(rows, o.now, w), 0);
+      const demo = g.simulateDemoMerchant(specs[0]!, o, 'https://api.test');
+      const others = specs.slice(1).map((m) => g.simulateMerchant(m, o, 'https://api.test'));
+      const avgRev = others.reduce((s, r) => s + month(r), 0) / others.length;
+      const avgCarts = others.reduce((s, r) => s + r.checkouts.length, 0) / others.length;
+      const rev = month(demo) / avgRev;
+      const carts = demo.checkouts.length / avgCarts;
+      expect(rev, `${iso} revenue ratio`).toBeGreaterThan(1.3);
+      expect(rev, `${iso} revenue ratio`).toBeLessThan(2.3);
+      expect(carts, `${iso} carts ratio`).toBeGreaterThan(1.3);
+      expect(carts, `${iso} carts ratio`).toBeLessThan(2);
+      expect(g.weeklyRecovered(demo, o.now, 0)).toBeGreaterThan(g.weeklyRecovered(demo, o.now, 1));
+      // the closer queue is never empty in the demo (the e2e "claim" test relies on it)
+      expect(
+        demo.tasks.filter((t) => t.target === 'human' && t.status === 'pending').length,
+      ).toBeGreaterThanOrEqual(2);
+    }
+  }, 300_000);
+
+  it('product names use non-breaking hyphens ("U‑Lock" never wraps) and bikes are rare', async () => {
+    const g = await import('../src/seed/generator.js');
+    for (const m of g.merchantSpecs(g.DEFAULT_SEED))
+      for (const [t] of g.catalogFor(m.name)) expect(t, t).not.toContain('-');
+    const bike = g.catalogFor('Brickell Bike Supply');
+    expect(bike.map(([t]) => t)).toContain('U‑Lock');
+    const total = bike.reduce((s, p) => s + (p[3] ?? 1), 0);
+    const bikes = bike.filter(([t]) => / Bike$/.test(t)).reduce((s, p) => s + (p[3] ?? 1), 0);
+    expect(bikes / total).toBeLessThan(0.05);
+  });
+
+  it('the journeys list says what reached the shopper (texts, human clicks, calls)', async () => {
+    const m = (
+      await app.inject({ method: 'POST', url: '/api/v1/auth/demo', payload: { as: 'merchant' } })
+    ).json();
+    const { journeys } = (
+      await app.inject({
+        method: 'GET',
+        url: '/api/v1/journeys?status=recovered&limit=50',
+        headers: { authorization: `Bearer ${m.accessToken}` },
+      })
+    ).json();
+    expect(journeys.length).toBeGreaterThan(0);
+    for (const j of journeys) {
+      expect(j.contacts).toEqual({
+        texts: expect.any(Number),
+        clicks: expect.any(Number),
+        calls: expect.any(Number),
+      });
+    }
+    expect(journeys.some((j: { contacts: { texts: number } }) => j.contacts.texts > 0)).toBe(true);
   });
 });

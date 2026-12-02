@@ -1,4 +1,6 @@
 import { useSimulated } from '../journeys/settings.js';
+import { shoppersByJourney } from '../journeys/shopper.js';
+import type { ShopperInfo } from '@revenue-os/shared';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { E164 } from '@revenue-os/shared';
@@ -151,27 +153,30 @@ export async function voiceApiRoutes(
   app.get('/settings/features', read, async () => ({ humanBridge: deps.env.HUMAN_BRIDGE_ENABLED }));
 
   /* ---- calls + transcripts ---- */
-  const callSummary = (c: {
-    id: string;
-    mode: string;
-    provider: string;
-    status: string;
-    outcome: string | null;
-    to_e164: string;
-    turns: number;
-    created_at: Date | string;
-    journey_id: string;
-  }) => ({
-    id: c.id,
-    journeyId: c.journey_id,
-    mode: c.mode,
-    provider: c.provider,
-    status: c.status,
-    outcome: c.outcome,
-    turns: c.turns,
-    phoneMasked: maskPhone(c.to_e164),
-    createdAt: iso(c.created_at),
-  });
+  const callSummary =
+    (shopper: (journeyId: string) => ShopperInfo) =>
+    (c: {
+      id: string;
+      mode: string;
+      provider: string;
+      status: string;
+      outcome: string | null;
+      to_e164: string;
+      turns: number;
+      created_at: Date | string;
+      journey_id: string;
+    }) => ({
+      id: c.id,
+      journeyId: c.journey_id,
+      mode: c.mode,
+      provider: c.provider,
+      status: c.status,
+      outcome: c.outcome,
+      turns: c.turns,
+      phoneMasked: maskPhone(c.to_e164),
+      createdAt: iso(c.created_at),
+      shopper: shopper(c.journey_id),
+    });
   const callCols = [
     'id',
     'journey_id',
@@ -191,9 +196,16 @@ export async function voiceApiRoutes(
         .select([...callCols])
         .orderBy('created_at', 'desc')
         .limit(50)
-        .execute(),
+        .execute()
+        .then(async (rows) => ({
+          rows,
+          shopper: await shoppersByJourney(
+            tx,
+            rows.map((r) => r.journey_id),
+          ),
+        })),
     );
-    return { calls: rows.map(callSummary) };
+    return { calls: rows.rows.map(callSummary(rows.shopper)) };
   });
 
   app.get('/calls/:id', read, async (req) => {
@@ -212,7 +224,7 @@ export async function voiceApiRoutes(
         .orderBy('seq')
         .execute();
       return {
-        call: callSummary(c),
+        call: callSummary(await shoppersByJourney(tx, [c.journey_id]))(c),
         turns: turns.map((t) => ({
           seq: t.seq,
           speaker: t.speaker,
@@ -284,10 +296,18 @@ export async function voiceApiRoutes(
         .where('t.status', 'in', ['pending', 'in_progress'])
         .orderBy('t.not_before')
         .limit(200)
-        .execute(),
+        .execute()
+        .then(async (rows) => ({
+          rows,
+          shopper: await shoppersByJourney(
+            tx,
+            rows.map((r) => r.journey_id),
+          ),
+        })),
     );
+    const shopper = rows.shopper;
     return {
-      tasks: rows.map((r) => ({
+      tasks: rows.rows.map((r) => ({
         id: r.id,
         journeyId: r.journey_id,
         reason: r.reason,
@@ -298,6 +318,7 @@ export async function voiceApiRoutes(
         claimedBy: r.assigned_user_id,
         attempts: r.attempts,
         totalMinor: r.total_minor === null ? null : Number(r.total_minor),
+        shopper: shopper(r.journey_id),
         currency: r.currency,
       })),
     };

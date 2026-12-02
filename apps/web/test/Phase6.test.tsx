@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DemoButtons } from '../components/DemoButtons';
-import { OverviewView } from '../components/OverviewView';
+import { OverviewView, withMovingAverage } from '../components/OverviewView';
 import { OperatorView } from '../components/OperatorView';
 import { SettingsView } from '../components/SettingsView';
 import { getAccessToken } from '../lib/api';
@@ -52,7 +52,15 @@ const overview = {
     feesMinor: 22000,
     orders: 12,
   })),
-  funnel: { journeys: 1200, contacted: 900, clicked: 310, recovered: 240 },
+  funnel: {
+    journeys: 1200,
+    contacted: 900,
+    clicked: 310,
+    recovered: 240,
+    viaLink: 200,
+    viaCode: 25,
+    viaCall: 15,
+  },
   lift: {
     absolute: 0.214,
     ci95: [0.181, 0.247] as [number, number],
@@ -67,9 +75,57 @@ describe('overview: one headline number', () => {
   it('leads with "Recovered this week", the change vs last week and the holdout lift in plain words', () => {
     render(<OverviewView data={overview} />);
     expect(screen.getByText('Recovered this week')).toBeTruthy();
-    expect(screen.getByText('$12,480')).toBeTruthy();
+    expect(screen.getAllByText('$12,480').length).toBeGreaterThan(0);
     expect(screen.getByText(/up 20% from last week/i)).toBeTruthy();
     expect(screen.getByText(/21 points more often/i)).toBeTruthy();
+  });
+
+  it('shows the KPI row: recovered, orders, lift and wallet', () => {
+    render(<OverviewView data={overview} />);
+    for (const label of ['Recovered', 'Orders', 'Lift vs holdout', 'Wallet'])
+      expect(screen.getByText(label)).toBeTruthy();
+    expect(screen.getByText('96')).toBeTruthy();
+    expect(screen.getByText('+21 points')).toBeTruthy();
+    expect(screen.getByText('$413')).toBeTruthy();
+  });
+
+  it('the funnel never goes up: bought-after-clicking ≤ clicked, code and call buyers listed apart', () => {
+    render(<OverviewView data={overview} />);
+    const rows = screen.getAllByRole('listitem').map((li) => li.textContent ?? '');
+    const n = (label: string) =>
+      Number(
+        rows
+          .find((r) => r.startsWith(label))!
+          .replace(label, '')
+          .replace(/,/g, ''),
+      );
+    expect(n('Clicked the recovery link')).toBe(310);
+    expect(n('Bought after clicking')).toBe(200);
+    expect(screen.getByText(/with our code/)).toBeTruthy();
+    expect(screen.getByText(/240 recovered orders in total/)).toBeTruthy();
+  });
+
+  it('the chart uses a trailing 7-day average (no smoothing that invents spikes)', () => {
+    const daily = [0, 7, 0, 7, 0, 7, 0, 7].map((v, i) => ({
+      date: `2026-11-0${i + 1}`,
+      recoveredMinor: v * 100,
+      feesMinor: 0,
+      orders: 0,
+    }));
+    const points = withMovingAverage(daily);
+    expect(points.slice(0, 6).every((p) => p.avg7 === null)).toBe(true);
+    expect(points[6]).toEqual({ date: '2026-11-07', recovered: 0, avg7: 3 });
+    expect(points[7]!.avg7).toBe(4);
+  });
+
+  it('marks the last 3 chart days as still maturing', () => {
+    render(<OverviewView data={overview} />);
+    expect(
+      screen.getByText(
+        (_, el) =>
+          el?.tagName === 'P' && /The last 3 days are still maturing/.test(el.textContent ?? ''),
+      ),
+    ).toBeTruthy();
   });
 
   it('says plainly when there is not enough data for the lift yet', () => {
@@ -199,6 +255,14 @@ describe('settings in the demo account', () => {
     });
     render(<SettingsView isDemo />);
     expect(await screen.findByText(/changes are turned off in the demo/i)).toBeTruthy();
+    // timings: minutes under an hour, hours otherwise
+    expect((screen.getByLabelText('First text after (minutes)') as HTMLInputElement).value).toBe(
+      '30',
+    );
+    expect((screen.getByLabelText('Call after (hours)') as HTMLInputElement).value).toBe('2');
+    expect(
+      (screen.getByLabelText('Second text with a code after (hours)') as HTMLInputElement).value,
+    ).toBe('24');
     expect(
       ((await screen.findByRole('button', { name: 'Save settings' })) as HTMLButtonElement)
         .disabled,

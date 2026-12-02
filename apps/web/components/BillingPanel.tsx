@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { CreditsResponse, IncrementalityReport, WalletResponse } from '@revenue-os/shared';
 import { api, ApiError } from '../lib/api';
 import { money, percent } from '../lib/format';
+import { Chip, type Tone } from './ui';
 
 const day = (d: Date) => d.toISOString().slice(0, 10);
 const REASON: Record<string, string> = {
@@ -11,10 +12,10 @@ const REASON: Record<string, string> = {
   discount_code: 'Used code',
   answered_call: 'Answered call',
 };
-const STATUS: Record<string, string> = {
-  credited: 'Ours',
-  not_credited: 'Not ours',
-  pending: 'Checking',
+const STATUS: Record<string, [string, Tone]> = {
+  credited: ['Ours', 'green'],
+  not_credited: ['Not ours', 'grey'],
+  pending: ['Checking', 'amber'],
 };
 const PAGE = 15;
 
@@ -28,6 +29,7 @@ export function BillingPanel({
   const [credits, setCredits] = useState<CreditsResponse['credits']>([]);
   const [report, setReport] = useState<IncrementalityReport | null>(null);
   const [all, setAll] = useState(false);
+  const [showNotOurs, setShowNotOurs] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -61,7 +63,10 @@ export function BillingPanel({
     }
   }
 
-  const shown = all ? credits : credits.slice(0, PAGE);
+  // "Not ours" orders are hidden by default: they cost nothing and crowd the list.
+  const visible = showNotOurs ? credits : credits.filter((c) => c.status !== 'not_credited');
+  const hidden = credits.length - visible.length;
+  const shown = all ? visible : visible.slice(0, PAGE);
   const lift = report?.lift;
   return (
     <div>
@@ -98,7 +103,7 @@ export function BillingPanel({
       {msg && <p className="mt-2 text-sm">{msg}</p>}
 
       {report && (
-        <section className="section">
+        <section className="card mt-10">
           <h2 className="section-title">Is it working?</h2>
           {report.insufficientData || lift?.absolute === null || lift?.absolute === undefined ? (
             <p className="mt-3 max-w-prose text-sage">
@@ -134,12 +139,21 @@ export function BillingPanel({
         </section>
       )}
 
-      <section className="section">
+      <section className="card mt-6">
         <h2 className="section-title">Recent orders</h2>
         <p className="mt-1 text-sm text-sage">
           Ours means the shopper clicked our link, used our code or took our call, then bought
           within 72 hours.
         </p>
+        <label className="mt-3 inline-flex items-center gap-2 text-sm text-sage">
+          <input
+            type="checkbox"
+            checked={showNotOurs}
+            onChange={(e) => setShowNotOurs(e.target.checked)}
+            className="h-4 w-4 accent-[var(--color-moss)]"
+          />
+          Show orders that were not ours{hidden > 0 && !showNotOurs ? ` (${hidden} hidden)` : ''}
+        </label>
         <div className="mt-4 overflow-x-auto">
           <table className="data-table min-w-[560px]">
             <thead>
@@ -155,10 +169,10 @@ export function BillingPanel({
                 <tr key={c.id}>
                   <td>
                     <span className="font-medium">{c.orderExternalId}</span>
-                    <span
-                      className={`pill ml-2 ${c.status === 'credited' ? '' : 'bg-white text-sage ring-1 ring-line'}`}
-                    >
-                      {STATUS[c.status] ?? c.status}
+                    <span className="ml-2">
+                      <Chip tone={STATUS[c.status]?.[1] ?? 'grey'}>
+                        {STATUS[c.status]?.[0] ?? c.status}
+                      </Chip>
                     </span>
                   </td>
                   <td className="tabular-nums">{money(c.orderAmountMinor, c.orderCurrency)}</td>
@@ -178,9 +192,9 @@ export function BillingPanel({
             </tbody>
           </table>
         </div>
-        {credits.length > PAGE && (
+        {visible.length > PAGE && (
           <button className="btn-quiet mt-4" onClick={() => setAll(!all)}>
-            {all ? 'Show fewer' : `Show all ${credits.length}`}
+            {all ? 'Show fewer' : `Show all ${visible.length}`}
           </button>
         )}
       </section>

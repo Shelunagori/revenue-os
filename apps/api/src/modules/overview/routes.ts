@@ -44,6 +44,9 @@ export async function overviewRoutes(
         contacted: string;
         clicked: string;
         recovered: string;
+        via_link: string;
+        via_code: string;
+        via_call: string;
       }>`
         SELECT
           (SELECT count(*) FROM recovery_journeys WHERE started_at >= ${monthAgo} AND NOT is_holdout) AS journeys,
@@ -52,7 +55,19 @@ export async function overviewRoutes(
           (SELECT count(DISTINCT l.journey_id) FROM link_clicks l JOIN recovery_journeys j ON j.id = l.journey_id
              WHERE j.started_at >= ${monthAgo} AND NOT l.is_bot) AS clicked,
           (SELECT count(*) FROM credits c JOIN recovery_journeys j ON j.id = c.journey_id
-             WHERE j.started_at >= ${monthAgo} AND c.status = 'credited') AS recovered`.execute(tx);
+             WHERE j.started_at >= ${monthAgo} AND c.status = 'credited') AS recovered,
+          -- Each credited order counted once, by its strongest evidence: link, else code, else call.
+          (SELECT count(*) FROM credits c JOIN recovery_journeys j ON j.id = c.journey_id
+             WHERE j.started_at >= ${monthAgo} AND c.status = 'credited'
+               AND 'link_click' = ANY (c.reasons)) AS via_link,
+          (SELECT count(*) FROM credits c JOIN recovery_journeys j ON j.id = c.journey_id
+             WHERE j.started_at >= ${monthAgo} AND c.status = 'credited'
+               AND NOT 'link_click' = ANY (c.reasons) AND 'discount_code' = ANY (c.reasons)) AS via_code,
+          (SELECT count(*) FROM credits c JOIN recovery_journeys j ON j.id = c.journey_id
+             WHERE j.started_at >= ${monthAgo} AND c.status = 'credited'
+               AND NOT 'link_click' = ANY (c.reasons) AND NOT 'discount_code' = ANY (c.reasons)) AS via_call`.execute(
+        tx,
+      );
       const lift = await incrementality(
         tx,
         req.auth!.tenantId!,
@@ -80,6 +95,9 @@ export async function overviewRoutes(
           contacted: Number(f.contacted),
           clicked: Number(f.clicked),
           recovered: Number(f.recovered),
+          viaLink: Number(f.via_link),
+          viaCode: Number(f.via_code),
+          viaCall: Number(f.via_call),
         },
         lift: {
           absolute: lift.lift.absolute,

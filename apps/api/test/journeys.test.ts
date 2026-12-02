@@ -379,6 +379,34 @@ describe('human routing', () => {
     ]);
   });
 
+  it('the simulator can reply by journey: the server resolves the phone (STOP opts out), unknown journeys are 404', async () => {
+    await ingest(abandonedEvent({ sms: true }), T('2026-12-01T10:01:00Z'));
+    const j = await journey();
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/simulator/inbound',
+      headers: auth(),
+      payload: { journeyId: j.id, body: 'STOP' },
+    });
+    expect(res.statusCode).toBe(202);
+    expect(res.json().reply).toMatch(/unsubscribed/i);
+    expect((await journey()).status).toBe('opted_out');
+    const missing = await app.inject({
+      method: 'POST',
+      url: '/api/v1/simulator/inbound',
+      headers: auth(),
+      payload: { journeyId: '00000000-0000-4000-8000-000000000000', body: 'hi' },
+    });
+    expect(missing.statusCode).toBe(404);
+    const both = await app.inject({
+      method: 'POST',
+      url: '/api/v1/simulator/inbound',
+      headers: auth(),
+      payload: { journeyId: j.id, phone: PHONE, body: 'hi' },
+    });
+    expect(both.statusCode).toBe(400);
+  });
+
   it('a human request after the AI call was queued retargets it', async () => {
     await ingest(abandonedEvent({ sms: true, voice: true }), T('2026-12-01T10:01:00Z'));
     await runAt(SMS1, CALL);

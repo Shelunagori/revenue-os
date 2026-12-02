@@ -3,6 +3,9 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { CallDetailResponse, CallsResponse, VoiceTurnResponse } from '@revenue-os/shared';
 import { api, ApiError } from '../lib/api';
+import { Chip, Icon, OUTCOME_ICON, shopperLine } from './ui';
+import { shopperTime } from '../lib/shopper-time';
+import { Phone } from 'lucide-react';
 
 const OUTCOME: Record<string, string> = {
   link_sent: 'Talked, sent the cart link',
@@ -26,6 +29,25 @@ const STATUS: Record<string, string> = {
   voicemail: 'Voicemail, we hung up',
   cancelled: 'Cancelled',
 };
+/** A call where the shopper actually talked with us (not voicemail, no answer or a failure). */
+export const talked = (c: { status: string; outcome: string | null; turns: number }) =>
+  ['completed', 'in_progress'].includes(c.status) &&
+  !['voicemail_hangup', 'error'].includes(c.outcome ?? '') &&
+  c.turns > 0;
+
+/** One line for calls without a conversation, instead of an empty transcript. */
+const NO_TALK: Record<string, string> = {
+  no_answer: 'No one picked up. We never leave voicemails, so the journey moves on.',
+  voicemail: 'Voicemail answered, so we hung up without leaving a message.',
+  voicemail_hangup: 'Voicemail answered, so we hung up without leaving a message.',
+  busy: 'The line was busy. The journey moves on to the next step.',
+  failed: 'The call could not be placed.',
+  error: 'The call could not be placed.',
+  cancelled: 'Cancelled before dialing (the shopper bought or opted out first).',
+  dialing: 'Dialing…',
+  ringing: 'Ringing…',
+};
+
 export const callLabel = (c: { status: string; outcome: string | null }) =>
   (c.outcome && OUTCOME[c.outcome]) || STATUS[c.status] || c.status;
 
@@ -43,10 +65,20 @@ export function CallsPanel() {
   );
 
   useEffect(() => {
-    load().catch(() => undefined);
+    // Open the first call on load, so a transcript is visible straight away.
+    api<CallsResponse>('/calls')
+      .then((r) => {
+        setCalls(r.calls);
+        // Open a call where the shopper talked (a good one first), so the transcript tells the story.
+        const positive = (c: (typeof r.calls)[number]) =>
+          talked(c) && ['link_sent', 'discount_sent', 'will_complete'].includes(c.outcome ?? '');
+        const first = r.calls.find(positive) ?? r.calls.find(talked) ?? r.calls[0];
+        if (first) return show(first.id);
+      })
+      .catch(() => undefined);
     const t = setInterval(() => load().catch(() => undefined), 5000);
     return () => clearInterval(t);
-  }, [load]);
+  }, [load, show]);
 
   async function act(path: string, body: unknown) {
     if (!open) return;
@@ -73,45 +105,73 @@ export function CallsPanel() {
   const simulated = c?.provider === 'simulated';
   return (
     <section className="mt-10 grid gap-6 lg:grid-cols-3">
-      <div>
+      <div className="card">
         <h2 className="section-title">Calls</h2>
-        <ul className="mt-3 space-y-1 text-sm">
-          {calls.map((x) => (
-            <li key={x.id}>
-              <button
-                className="flex w-full justify-between text-left hover:text-moss"
-                onClick={() => show(x.id)}
-              >
-                <span>{x.phoneMasked}</span>
-                <span className="text-sage">
-                  {x.mode === 'ai' ? '' : 'Closer: '}
-                  {callLabel(x)}
-                </span>
-              </button>
-            </li>
-          ))}
-          {calls.length === 0 && <li className="text-sage">No calls yet.</li>}
+        <ul className="mt-3 divide-y divide-line text-sm">
+          {calls.map((x) => {
+            const [I, tone] = (x.outcome && OUTCOME_ICON[x.outcome]) || [Phone, 'grey' as const];
+            return (
+              <li key={x.id}>
+                <button
+                  className={`flex w-full items-start gap-3 rounded-lg px-2 py-2.5 text-left hover:bg-mist ${c?.id === x.id ? 'row-selected' : ''}`}
+                  onClick={() => show(x.id)}
+                  aria-current={c?.id === x.id}
+                >
+                  <span className={`chip chip-${tone} mt-0.5 h-7 w-7 justify-center p-0`}>
+                    <Icon of={I} />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-medium">{shopperLine(x.shopper)}</span>
+                    <span className="block text-sage">
+                      {x.mode === 'ai' ? '' : 'Closer: '}
+                      {callLabel(x)}
+                    </span>
+                  </span>
+                  <span className="whitespace-nowrap text-xs text-sage">
+                    {new Date(x.createdAt).toLocaleDateString('en-US', {
+                      month: 'short',
+                      day: 'numeric',
+                      ...(x.shopper.timeZone ? { timeZone: x.shopper.timeZone } : {}),
+                    })}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+          {calls.length === 0 && <li className="py-2 text-sage">No calls yet.</li>}
         </ul>
       </div>
 
-      <div className="lg:col-span-2">
+      <div className="card lg:col-span-2">
         <h2 className="section-title">Transcript</h2>
+        {c && (
+          <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-sage">
+            {shopperLine(c.shopper)}, {c.phoneMasked},{' '}
+            {shopperTime(c.createdAt, c.shopper.timeZone)}
+            <Chip tone={(c.outcome && OUTCOME_ICON[c.outcome]?.[1]) || 'grey'}>{callLabel(c)}</Chip>
+          </p>
+        )}
         {!open && <p className="mt-3 text-sm text-sage">Select a call.</p>}
         {open && (
           <>
-            <ol className="mt-3 space-y-2 text-sm">
+            {open.turns.length === 0 && (
+              <p className="mt-4 rounded-xl bg-mist px-4 py-3 text-sm text-sage">
+                {NO_TALK[c!.outcome ?? ''] ?? NO_TALK[c!.status] ?? 'No conversation on this call.'}
+              </p>
+            )}
+            <ol className="mt-4 space-y-3 text-sm">
               {open.turns.map((t) => (
                 <li
                   key={t.seq}
                   className={
-                    t.speaker === 'agent'
-                      ? 'text-ink'
-                      : t.speaker === 'customer'
-                        ? 'text-moss'
-                        : 'italic text-sage'
+                    t.speaker === 'customer'
+                      ? 'ml-8 rounded-2xl rounded-tr-sm bg-moss-soft px-3 py-2'
+                      : t.speaker === 'agent'
+                        ? 'mr-8 rounded-2xl rounded-tl-sm border border-line bg-white px-3 py-2'
+                        : 'px-3 text-xs italic text-sage'
                   }
                 >
-                  <span className="mr-2 text-xs text-sage">
+                  <span className="mb-0.5 block text-xs font-medium text-sage">
                     {t.speaker === 'agent'
                       ? 'Assistant'
                       : t.speaker === 'customer'

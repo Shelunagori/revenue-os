@@ -29,7 +29,7 @@ import { twilioRoutes } from './modules/messaging/routes.js';
 import { sendMessage } from './modules/messaging/send.js';
 import { createLlmProvider, type LlmProvider } from './modules/llm/providers.js';
 import { SimulatedVoiceProvider, TwilioVoiceProvider } from './modules/voice/providers.js';
-import { placeAiCall, purgeTranscripts } from './modules/voice/core.js';
+import { placeAiCall, purgeTranscripts, sweepStaleCalls } from './modules/voice/core.js';
 import { voiceApiRoutes } from './modules/voice/routes.js';
 import { billingRoutes, linkRoutes } from './modules/billing/routes.js';
 import { BILLING_QUEUES, evaluateCredit, tagCreditedOrder } from './modules/billing/credits.js';
@@ -177,6 +177,7 @@ export async function buildApp(env: Env, deps: AppDeps = {}): Promise<FastifyIns
     await queue.schedule(QUEUES.ingestSweep, '* * * * *');
     await queue.work(JOURNEY_QUEUES.tick, async () => {
       await tickJourneys(db, queue);
+      await sweepStaleCalls(db);
     });
     await queue.work(JOURNEY_QUEUES.advance, (data) =>
       advanceJourney(db, queue, journeyDeps, data as { tenantId: string; journeyId: string }),

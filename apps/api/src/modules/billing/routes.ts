@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { journeyEvent } from '../journeys/events.js';
 import { sql } from 'kysely';
 import { z } from 'zod';
 import {
@@ -295,18 +296,22 @@ export async function linkRoutes(
       SELECT * FROM tracked_link_resolve(${token})`.execute(db);
     const link = rows[0];
     if (!link) throw new AppError('NOT_FOUND', 'Link not found');
-    await withContext(db, { tenantId: link.tenant_id, userId: null }, (tx) =>
-      tx
+    const isBot = isPreviewBot(req.headers['user-agent'], req.method);
+    const now = clock();
+    await withContext(db, { tenantId: link.tenant_id, userId: null }, async (tx) => {
+      await tx
         .insertInto('link_clicks')
         .values({
           tenant_id: link.tenant_id,
           token,
           journey_id: link.journey_id,
-          is_bot: isPreviewBot(req.headers['user-agent'], req.method),
-          clicked_at: clock(),
+          is_bot: isBot,
+          clicked_at: now,
         })
-        .execute(),
-    );
+        .execute();
+      // the shopper's timeline shows human clicks only (link-preview bots are noise)
+      if (!isBot) await journeyEvent(tx, link.tenant_id, link.journey_id, 'link_clicked');
+    });
     return reply.header('cache-control', 'no-store').redirect(link.target_url, 302);
   });
 }

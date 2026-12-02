@@ -1,3 +1,4 @@
+import { sql } from 'kysely';
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -17,6 +18,7 @@ import {
   type JourneySummary,
 } from '@revenue-os/shared';
 import { withContext, type Db, type Tx } from '../../db/client.js';
+import { shoppersByJourney } from './shopper.js';
 import { audit } from '../../lib/audit.js';
 import { AppError, parse } from '../../lib/errors.js';
 import { maskPhone } from '../../lib/pii.js';
@@ -63,7 +65,23 @@ async function summaries(
     .limit(where.limit);
   if (where.id) q = q.where('j.id', '=', where.id);
   if (where.status) q = q.where('j.status', '=', where.status as never);
-  return (await q.execute()).map((r) => ({
+  const rows = await q.execute();
+  const shopper = await shoppersByJourney(
+    tx,
+    rows.map((r) => r.id),
+  );
+  const ids = rows.map((r) => r.id);
+  const counts = new Map<string, { texts: number; clicks: number; calls: number }>();
+  if (ids.length) {
+    const { rows: cs } = await sql<{ id: string; texts: number; clicks: number; calls: number }>`
+      SELECT j.id,
+        (SELECT count(*)::int FROM outbound_messages m WHERE m.journey_id = j.id AND m.status IN ('sent', 'delivered')) AS texts,
+        (SELECT count(*)::int FROM link_clicks l WHERE l.journey_id = j.id AND NOT l.is_bot) AS clicks,
+        (SELECT count(*)::int FROM calls c WHERE c.journey_id = j.id) AS calls
+      FROM recovery_journeys j WHERE j.id = ANY(${ids}::uuid[])`.execute(tx);
+    for (const c of cs) counts.set(c.id, { texts: c.texts, clicks: c.clicks, calls: c.calls });
+  }
+  return rows.map((r) => ({
     id: r.id,
     status: r.status,
     isHoldout: r.is_holdout,
@@ -78,6 +96,8 @@ async function summaries(
       currency: r.currency,
       phoneMasked: r.phone_e164 ? maskPhone(r.phone_e164) : null,
     },
+    shopper: shopper(r.id),
+    contacts: counts.get(r.id) ?? { texts: 0, clicks: 0, calls: 0 },
   }));
 }
 
@@ -267,6 +287,8 @@ export async function journeyRoutes(
           .selectFrom('journey_events')
           .select(['id', 'journey_id', 'type', 'detail', 'created_at'])
           .where('journey_id', '=', id)
+          // chronological (seeded history is written per channel, not in time order)
+          .orderBy('created_at')
           .orderBy('id')
           .execute();
         return {
@@ -315,14 +337,31 @@ export async function journeyRoutes(
   /* ------------------------------- simulator ------------------------------- */
   app.post('/simulator/inbound', manage, async (req, reply) => {
     const body = parse(SimulateInboundBody, req.body);
-    await withContext(db, ctx(req), (tx) => simulatedOnly(tx, req.auth!.tenantId!));
-    const replyText = await handleInbound(db, queue, deps, {
-      tenantIds: [req.auth!.tenantId!],
-      provider: 'simulated',
-      providerMessageId: `SIMIN${randomUUID().replace(/-/g, '')}`,
-      from: body.phone,
-      body: body.body,
+    const from = await withContext(db, ctx(req), async (tx) => {
+      await simulatedOnly(tx, req.auth!.tenantId!);
+      if ('phone' in body) return body.phone;
+      const j = await tx
+        .selectFrom('recovery_journeys as j')
+        .innerJoin('checkouts as c', 'c.id', 'j.checkout_id')
+        .select('c.phone_e164')
+        .where('j.id', '=', body.journeyId)
+        .executeTakeFirst();
+      if (!j?.phone_e164) throw new AppError('NOT_FOUND', 'That cart has no phone number');
+      return j.phone_e164;
     });
+    const replyText = await handleInbound(
+      db,
+      queue,
+      deps,
+      {
+        tenantIds: [req.auth!.tenantId!],
+        provider: 'simulated',
+        providerMessageId: `SIMIN${randomUUID().replace(/-/g, '')}`,
+        from,
+        body: body.body,
+      },
+      clock(),
+    );
     return reply.code(202).send({ reply: replyText });
   });
 

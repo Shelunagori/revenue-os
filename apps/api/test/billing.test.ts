@@ -196,12 +196,27 @@ describe('tracked recovery links', () => {
     expect(r.statusCode).toBe(302);
     expect(r.headers.location).toBe('https://shop.example/r/1');
     expect((await ownerQuery('SELECT is_bot FROM link_clicks')).rows).toEqual([{ is_bot: false }]);
+    // a human click is on the shopper's timeline
+    expect(
+      (
+        await ownerQuery(
+          `SELECT count(*)::int AS n FROM journey_events WHERE type = 'link_clicked'`,
+        )
+      ).rows[0].n,
+    ).toBe(1);
   });
 
   it('preview bots are recorded as bots; unknown tokens are 404', async () => {
     await contactedJourney();
     await click(await trackedUrl(), 'facebookexternalhit/1.1');
     expect((await ownerQuery('SELECT is_bot FROM link_clicks')).rows).toEqual([{ is_bot: true }]);
+    expect(
+      (
+        await ownerQuery(
+          `SELECT count(*)::int AS n FROM journey_events WHERE type = 'link_clicked'`,
+        )
+      ).rows[0].n,
+    ).toBe(0); // bot previews never show up as a click
     expect((await app.inject({ method: 'GET', url: '/r/AAAAAAAAAAAA' })).statusCode).toBe(404);
   });
 });

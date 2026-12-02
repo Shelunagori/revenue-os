@@ -56,9 +56,9 @@ export function AppShell({
             Log out
           </button>
         </div>
-        <p className="mt-1 hidden text-sm text-sage lg:block">
-          {operator ? 'Operator console' : me.tenant?.name}
-          {me.user.isDemo && <span className="pill ml-2">Demo</span>}
+        <p className="mt-1 hidden flex-wrap items-center gap-x-2 gap-y-1 text-sm text-sage lg:flex">
+          <span>{operator ? 'Operator console' : me.tenant?.name}</span>
+          {me.user.isDemo && <span className="pill">Demo</span>}
         </p>
         {!operator && (
           <nav

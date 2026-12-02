@@ -246,6 +246,7 @@ export interface CheckoutsTable {
   province_code: string | null;
   currency: string | null;
   total_minor: string | null;
+  line_items: unknown;
   recovery_url: string | null;
   source_created_at: Timestamp | null;
   created_at: Timestamp;
@@ -258,6 +259,7 @@ export interface CustomersTable {
   external_id: string;
   email: string | null;
   phone_e164: string | null;
+  first_name: string | null;
 }
 
 export interface ConsentAttestationsTable {

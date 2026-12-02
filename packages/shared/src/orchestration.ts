@@ -104,6 +104,16 @@ export const JourneyStatus = z.enum([
   'cancelled',
 ]);
 
+/** Lists show who and what, not contact data: first name + cart contents. */
+export const ShopperInfo = z.object({
+  firstName: z.string().nullable(),
+  itemCount: z.number().int(),
+  items: z.array(z.string()),
+  /** IANA zone used by the quiet-hours gate (null if unknown): UI shows times in it. */
+  timeZone: z.string().nullable(),
+});
+export type ShopperInfo = z.infer<typeof ShopperInfo>;
+
 export const JourneySummary = z.object({
   id: z.string().uuid(),
   status: JourneyStatus,
@@ -118,6 +128,13 @@ export const JourneySummary = z.object({
     totalMinor: z.number().nullable(),
     currency: z.string().nullable(),
     phoneMasked: z.string().nullable(),
+  }),
+  shopper: ShopperInfo,
+  /** What reached the shopper so far: texts sent, human link clicks, calls placed. */
+  contacts: z.object({
+    texts: z.number().int(),
+    clicks: z.number().int(),
+    calls: z.number().int(),
   }),
 });
 export type JourneySummary = z.infer<typeof JourneySummary>;
@@ -153,14 +170,17 @@ export const HumanQueueResponse = z.object({
       attempts: z.number().int(),
       totalMinor: z.number().nullable(),
       currency: z.string().nullable(),
+      shopper: ShopperInfo,
     }),
   ),
 });
 export type HumanQueueResponse = z.infer<typeof HumanQueueResponse>;
 
-export const SimulateInboundBody = z
-  .object({ phone: E164, body: z.string().min(1).max(1600) })
-  .strict();
+/** Demo reply as the shopper: by phone, or by journey (the server resolves the phone, so the UI never needs it). */
+export const SimulateInboundBody = z.union([
+  z.object({ phone: E164, body: z.string().min(1).max(1600) }).strict(),
+  z.object({ journeyId: z.string().uuid(), body: z.string().min(1).max(1600) }).strict(),
+]);
 
 export const CallSummary = z.object({
   id: z.string().uuid(),
@@ -172,6 +192,7 @@ export const CallSummary = z.object({
   turns: z.number().int(),
   phoneMasked: z.string(),
   createdAt: z.string(),
+  shopper: ShopperInfo,
 });
 export type CallSummary = z.infer<typeof CallSummary>;
 export const CallsResponse = z.object({ calls: z.array(CallSummary) });

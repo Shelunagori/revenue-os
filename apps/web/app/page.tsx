@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { CheckCircle2, MessageSquare, MousePointerClick, PhoneCall } from 'lucide-react';
 import { DemoButtons } from '../components/DemoButtons';
 import { useAuth } from '../lib/auth';
 
@@ -23,6 +24,14 @@ const JOURNEY = [
     'We count what came back and charge only for orders we earned.',
     '1 in 10 shoppers is never contacted, so you can see the real lift.',
   ],
+] as const;
+
+// A small looping "live" cart: each step lights up in turn (static when reduced motion is on).
+const LIVE = [
+  [MessageSquare, 'Text sent to Maria', '7:42 PM their time'],
+  [MousePointerClick, 'Maria opened the cart link', '7:51 PM'],
+  [PhoneCall, 'Assistant answered a sizing question', '8:05 PM'],
+  [CheckCircle2, 'Order placed: $89.00', '8:09 PM, we earn 15%'],
 ] as const;
 
 export default function Home() {
@@ -74,6 +83,48 @@ export default function Home() {
           ))}
         </ol>
       </div>
+
+      <section className="mt-24 grid gap-8 lg:grid-cols-[1fr_1.6fr] lg:items-center">
+        <div>
+          <h2 className="font-display text-3xl font-semibold text-pine">One cart, live.</h2>
+          <p className="mt-3 max-w-[44ch] text-sage">
+            Every step is on a timeline you can open. The demo store has two months of fictional
+            shoppers; you can reply as one of them.
+          </p>
+          <ol className="mt-6 space-y-3" aria-label="Example recovery, step by step">
+            {LIVE.map(([I, what, when], i) => (
+              <li
+                key={what}
+                className="live-step card flex items-center gap-3 p-3"
+                style={{ animationDelay: `${i * 1.5}s` }}
+              >
+                <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-moss-soft text-pine">
+                  <I aria-hidden className="h-4 w-4" />
+                </span>
+                <span>
+                  <span className="block font-medium">{what}</span>
+                  <span className="block text-sm text-sage">{when}</span>
+                </span>
+              </li>
+            ))}
+          </ol>
+        </div>
+        <figure className="card overflow-hidden p-0">
+          <div className="flex gap-1.5 border-b border-line bg-mist px-4 py-2.5" aria-hidden>
+            <span className="h-2.5 w-2.5 rounded-full bg-line" />
+            <span className="h-2.5 w-2.5 rounded-full bg-line" />
+            <span className="h-2.5 w-2.5 rounded-full bg-line" />
+          </div>
+          <img
+            src="/product-overview.png"
+            alt="The merchant overview: recovered this week, four KPI cards and a 30-day chart"
+            width={1280}
+            height={800}
+            className="block h-auto w-full"
+            loading="lazy"
+          />
+        </figure>
+      </section>
     </main>
   );
 }

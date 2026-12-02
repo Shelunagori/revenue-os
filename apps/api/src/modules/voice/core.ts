@@ -608,6 +608,48 @@ export async function onCallStatus(
   });
 }
 
+/** A call with no status update for this long has lost its Twilio callback. */
+export const STALE_CALL_MS = 30 * 60_000;
+
+/**
+ * Closes AI calls whose status callback never arrived, so neither the call nor its
+ * task stays open forever. Runs on the per-minute tick. In-progress calls end as
+ * "no decision"; calls that never connected as "error".
+ */
+export async function sweepStaleCalls(db: Db, now: Date = new Date(), limit = 200) {
+  const { rows } = await sql<{
+    id: string;
+    tenant_id: string;
+  }>`SELECT * FROM stale_ai_calls(${new Date(now.getTime() - STALE_CALL_MS)}, ${limit})`.execute(
+    db,
+  );
+  let closed = 0;
+  for (const r of rows) {
+    await withContext(db, { tenantId: r.tenant_id, userId: null }, async (tx) => {
+      const call = await lockCall(tx, r.id);
+      if (!call || !['dialing', 'ringing', 'in_progress'].includes(call.status)) return;
+      const talked = call.status === 'in_progress';
+      await tx
+        .updateTable('calls')
+        .set({
+          status: talked ? 'completed' : 'failed',
+          outcome: sql<string>`COALESCE(outcome, ${talked ? 'no_decision' : 'error'})` as never,
+          ended_at: now,
+          updated_at: now,
+        })
+        .where('id', '=', call.id)
+        .execute();
+      await finishTask(tx, call.call_task_id, talked ? 'completed' : 'failed', now);
+      await journeyEvent(tx, r.tenant_id, call.journey_id, 'call_timed_out', {
+        call_id: call.id,
+        status: call.status,
+      });
+      closed += 1;
+    });
+  }
+  return closed;
+}
+
 /** 30-day transcript retention (user decision). */
 export async function purgeTranscripts(db: Db, now: Date = new Date()): Promise<number> {
   const { rows } = await sql<{ n: number }>`SELECT purge_expired_call_turns(${now}) AS n`.execute(

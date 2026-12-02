@@ -424,3 +424,48 @@ describe('simulator fast-forward on a pending AI call', () => {
     expect(await call()).toBeUndefined();
   });
 });
+
+describe('stale call sweeper (lost Twilio callback)', () => {
+  const NOW = T('2026-12-01T13:00:00Z');
+  const task = async () => (await ownerQuery('SELECT status, outcome FROM call_tasks')).rows[0];
+  async function staleTwilioCall(status: string) {
+    await journeyAtCallStep();
+    await runJourneys(queue, T('2026-12-01T12:01:00Z'));
+    const c = await call();
+    await ownerQuery(
+      `UPDATE calls SET provider = 'twilio', status = $2, updated_at = $3 WHERE id = $1`,
+      [c.id, status, T('2026-12-01T12:02:00Z')],
+    );
+    await ownerQuery(`UPDATE call_tasks SET status = 'in_progress'`);
+    return c.id as string;
+  }
+
+  it('closes a Twilio call that never connected after 30 min: call failed/error, task done, event logged', async () => {
+    const { sweepStaleCalls } = await import('../src/modules/voice/core.js');
+    await staleTwilioCall('ringing');
+    expect(await sweepStaleCalls(testDb(), T('2026-12-01T12:20:00Z'))).toBe(0); // not stale yet
+    expect(await sweepStaleCalls(testDb(), NOW)).toBe(1);
+    expect(await call()).toMatchObject({ status: 'failed', outcome: 'error' });
+    expect(await task()).toEqual({ status: 'done', outcome: 'failed' });
+    expect(
+      (
+        await ownerQuery(
+          `SELECT count(*)::int AS n FROM journey_events WHERE type = 'call_timed_out'`,
+        )
+      ).rows[0].n,
+    ).toBe(1);
+    expect(await sweepStaleCalls(testDb(), NOW)).toBe(0); // idempotent
+  });
+
+  it('a stalled conversation ends as "no decision"; simulated calls are never swept', async () => {
+    const { sweepStaleCalls } = await import('../src/modules/voice/core.js');
+    const id = await staleTwilioCall('in_progress');
+    expect(await sweepStaleCalls(testDb(), NOW)).toBe(1);
+    expect(await call()).toMatchObject({ status: 'completed', outcome: 'no_decision' });
+    await ownerQuery(
+      `UPDATE calls SET provider = 'simulated', status = 'ringing', outcome = NULL WHERE id = $1`,
+      [id],
+    );
+    expect(await sweepStaleCalls(testDb(), T('2026-12-02T13:00:00Z'))).toBe(0);
+  });
+});

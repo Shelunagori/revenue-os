@@ -12,11 +12,12 @@ interface Attestation {
   statement: string;
 }
 
-const FIELDS: [keyof JourneySettings, string, string][] = [
-  ['sms1DelayMin', 'First text after', 'minutes'],
-  ['voiceDelayMin', 'Call after', 'minutes'],
-  ['sms2DelayMin', 'Second text with a code after', 'minutes'],
-  ['journeyTtlMin', 'Stop and measure after', 'minutes'],
+// Timings are stored in minutes and shown in hours ("24 hours"); 30 minutes is "0.5 hours".
+const FIELDS: [keyof JourneySettings, string, 'hours' | '%'][] = [
+  ['sms1DelayMin', 'First text after', 'hours'],
+  ['voiceDelayMin', 'Call after', 'hours'],
+  ['sms2DelayMin', 'Second text with a code after', 'hours'],
+  ['journeyTtlMin', 'Stop and measure after', 'hours'],
   ['discountPercent', 'Discount in the second text', '%'],
   ['holdoutPercent', 'Shoppers we never contact (to measure lift)', '%'],
 ];
@@ -71,21 +72,38 @@ export function SettingsView({ isDemo }: { isDemo: boolean }) {
       )}
 
       {s && (
-        <form onSubmit={save} className="mt-8">
+        <form onSubmit={save} className="card mt-8">
           <h2 className="section-title">Recovery journey</h2>
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
             {FIELDS.map(([k, label, unit]) => (
               <label key={k} className="flex flex-col text-sm text-sage">
                 {label}
                 <span className="mt-1 flex items-center gap-2">
-                  <input
-                    type="number"
-                    className="field w-28 text-ink"
-                    disabled={isDemo}
-                    value={Number(s[k])}
-                    onChange={(e) => setS({ ...s, [k]: Number(e.target.value) })}
-                  />
-                  <span>{unit}</span>
+                  {(() => {
+                    // Timings: minutes under an hour ("30 minutes"), hours otherwise ("24 hours").
+                    const min = Number(s[k]);
+                    const inMinutes = unit === 'hours' && min < 60;
+                    const factor = unit === 'hours' && !inMinutes ? 60 : 1;
+                    const shown =
+                      unit === '%' ? '%' : inMinutes ? 'minutes' : min === 60 ? 'hour' : 'hours';
+                    return (
+                      <>
+                        <input
+                          type="number"
+                          className="field w-28 text-ink"
+                          disabled={isDemo}
+                          min={0}
+                          step={factor === 60 ? 0.5 : 1}
+                          value={min / factor}
+                          aria-label={`${label} (${shown})`}
+                          onChange={(e) =>
+                            setS({ ...s, [k]: Math.round(Number(e.target.value) * factor) })
+                          }
+                        />
+                        <span>{shown}</span>
+                      </>
+                    );
+                  })()}
                 </span>
               </label>
             ))}
@@ -107,7 +125,7 @@ export function SettingsView({ isDemo }: { isDemo: boolean }) {
       )}
 
       {fee !== null && (
-        <section className="section">
+        <section className="card mt-6">
           <h2 className="section-title">Our fee</h2>
           <p className="mt-2">
             {fee}% of each order we recover. Recovered means the shopper clicked our link, used our
@@ -117,7 +135,7 @@ export function SettingsView({ isDemo }: { isDemo: boolean }) {
       )}
 
       {att && (
-        <section className="section">
+        <section className="card mt-6">
           <h2 className="section-title">Phone calls</h2>
           <p className="mt-2 max-w-prose text-sm">{att.statement}</p>
           <p className="mt-2 text-sm text-sage">
@@ -135,7 +153,7 @@ export function SettingsView({ isDemo }: { isDemo: boolean }) {
         </section>
       )}
 
-      <section className="section">
+      <section className="card mt-6">
         <h2 className="section-title">Connections</h2>
         <IntegrationsPanel isDemo={isDemo} />
       </section>

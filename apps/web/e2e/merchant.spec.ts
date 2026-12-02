@@ -58,7 +58,10 @@ test.describe('merchant demo', () => {
     await expect(page.locator('.headline-num')).toHaveText(/^\d+$/);
     const waiting = Number(await page.locator('.headline-num').textContent());
     expect(waiting).toBeGreaterThan(0); // the seed always has closer tasks waiting
-    await page.getByRole('button', { name: 'Claim' }).first().click();
+    await page
+      .getByRole('button', { name: /^Claim/ })
+      .first()
+      .click();
     await expect(page.getByText(/^\+\d{10,15}$/)).toBeVisible();
   });
 
