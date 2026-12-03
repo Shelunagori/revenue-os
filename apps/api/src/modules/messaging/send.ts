@@ -1,5 +1,5 @@
 import { withContext, type Db } from '../../db/client.js';
-import { decrypt } from '../../lib/crypto.js';
+import { shopAccessToken, ShopReauthError } from '../shopify/tokens.js';
 import { canContact } from '../compliance/consent.js';
 import { candidateZones, isAllowedAt, nextAllowedAt } from '../compliance/quiet-hours.js';
 import { safeError } from '../ingestion/processor.js';
@@ -110,23 +110,19 @@ export async function sendMessage(
         .where('journey_id', '=', m.journey_id)
         .executeTakeFirst();
       if (d && d.provider === 'shopify' && !d.provider_ref) {
-        const shop = await tx
-          .selectFrom('shopify_shops')
-          .select(['shop_domain', 'access_token_enc'])
-          .where('uninstalled_at', 'is', null)
-          .where('access_token_enc', 'is not', null)
-          .orderBy('installed_at', 'desc')
-          .executeTakeFirst();
-        if (!shop?.access_token_enc) return cancel('shop_unavailable');
-        const created = await deps.shopify.createDiscountCode(
-          shop.shop_domain,
-          decrypt(shop.access_token_enc, deps.env.ENCRYPTION_KEY),
-          {
-            code: d.code,
-            percent: d.percent,
-            endsAt: new Date(d.expires_at).toISOString(),
-          },
-        );
+        let access: { shop: string; token: string } | null;
+        try {
+          access = await shopAccessToken(db, deps, { tenantId: job.tenantId }, now);
+        } catch (e) {
+          if (e instanceof ShopReauthError) return cancel('shop_needs_reauth');
+          throw e; // transient: the job retries
+        }
+        if (!access) return cancel('shop_unavailable');
+        const created = await deps.shopify.createDiscountCode(access.shop, access.token, {
+          code: d.code,
+          percent: d.percent,
+          endsAt: new Date(d.expires_at).toISOString(),
+        });
         await tx
           .updateTable('discount_codes')
           .set({ provider_ref: created.id })

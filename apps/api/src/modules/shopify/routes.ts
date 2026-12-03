@@ -12,12 +12,14 @@ import { sql } from 'kysely';
 import { withContext, type Db } from '../../db/client.js';
 import type { Env } from '../../env.js';
 import { audit } from '../../lib/audit.js';
-import { decrypt, encrypt } from '../../lib/crypto.js';
+
 import { z } from 'zod';
 import { AppError, parse } from '../../lib/errors.js';
 import { verifyShopifyOAuthQuery } from '../ingestion/signatures.js';
 import { safeShopifyError, WEBHOOK_TOPICS, type ShopifyClient } from './client.js';
 import { saveWebhookResults, type StoredTopics } from './webhooks.js';
+import { encrypt } from '../../lib/crypto.js';
+import { shopAccessToken, ShopReauthError, tokenColumns } from './tokens.js';
 
 const STATE_COOKIE = 'shopify_oauth';
 const STATE_PATH = '/api/v1/integrations/shopify';
@@ -60,6 +62,7 @@ export async function integrationRoutes(
             'uninstalled_at',
             'webhooks_registered',
             'webhook_topics',
+            'needs_reauth',
           ])
           .orderBy('installed_at', 'desc')
           .execute();
@@ -74,6 +77,7 @@ export async function integrationRoutes(
             installedAt: new Date(s.installed_at).toISOString(),
             uninstalledAt: s.uninstalled_at ? new Date(s.uninstalled_at).toISOString() : null,
             webhooksRegistered: s.webhooks_registered,
+            needsReauth: s.needs_reauth,
             webhookTopics: WEBHOOK_TOPICS.map((topic) => {
               const t = (s.webhook_topics as StoredTopics)[topic];
               return { topic, ok: t?.ok ?? false, error: t?.error ?? null, at: t?.at ?? null };
@@ -166,18 +170,22 @@ export async function integrationRoutes(
         .filter((s) => !granted.has(s) && !granted.has(s.replace(/^read_/, 'write_')));
       if (missing.length) return fail('insufficient_scopes');
 
-      const enc = encrypt(token.accessToken, env.ENCRYPTION_KEY);
+      const cols = tokenColumns(token, env.ENCRYPTION_KEY, new Date());
       const ok = await withContext(
         db,
         { tenantId: state.tenant_id, userId: state.user_id },
         async (tx) => {
           try {
             await sql`
-          INSERT INTO shopify_shops (tenant_id, shop_domain, access_token_enc, scopes, webhooks_registered)
-          VALUES (${state.tenant_id}, ${shop}, ${enc}, ${token.scope}, false)
+          INSERT INTO shopify_shops (tenant_id, shop_domain, access_token_enc, refresh_token_enc,
+            access_token_expires_at, refresh_token_expires_at, needs_reauth, scopes, webhooks_registered)
+          VALUES (${state.tenant_id}, ${shop}, ${cols.access_token_enc}, ${cols.refresh_token_enc},
+            ${cols.access_token_expires_at}, ${cols.refresh_token_expires_at}, false, ${token.scope}, false)
           ON CONFLICT (shop_domain) DO UPDATE SET
-            access_token_enc = EXCLUDED.access_token_enc, scopes = EXCLUDED.scopes,
-            uninstalled_at = NULL, installed_at = now(), updated_at = now()
+            access_token_enc = EXCLUDED.access_token_enc, refresh_token_enc = EXCLUDED.refresh_token_enc,
+            access_token_expires_at = EXCLUDED.access_token_expires_at,
+            refresh_token_expires_at = EXCLUDED.refresh_token_expires_at, needs_reauth = false,
+            scopes = EXCLUDED.scopes, uninstalled_at = NULL, installed_at = now(), updated_at = now()
           WHERE shopify_shops.tenant_id = EXCLUDED.tenant_id`.execute(tx);
           } catch {
             return false; // conflicting row belongs to another tenant (RLS) -> rejected
@@ -227,20 +235,23 @@ export async function integrationRoutes(
     { preHandler: [app.requireRole('owner', 'admin'), app.denyDemo] },
     async (req) => {
       const { shop } = parse(z.object({ shop: z.string().max(255) }).strict(), req.body ?? {});
-      const row = await withContext(db, ctx(req), (tx) =>
-        tx
-          .selectFrom('shopify_shops')
-          .select(['access_token_enc'])
-          .where('shop_domain', '=', shop)
-          .where('uninstalled_at', 'is', null)
-          .executeTakeFirst(),
-      );
-      if (!row?.access_token_enc)
-        throw new AppError('NOT_FOUND', 'No connected shop with this domain');
+      let access: { shop: string; token: string } | null;
+      try {
+        access = await shopAccessToken(
+          db,
+          { env, shopify },
+          { tenantId: req.auth!.tenantId!, shop },
+        );
+      } catch (e) {
+        if (e instanceof ShopReauthError)
+          throw new AppError('CONFLICT', 'Reconnect your Shopify store first, then retry.');
+        throw e;
+      }
+      if (!access) throw new AppError('NOT_FOUND', 'No connected shop with this domain');
       // provider call outside any transaction
-      const results = await shopify!.registerWebhooks(
+      const results = await shopify.registerWebhooks(
         shop,
-        decrypt(row.access_token_enc, env.ENCRYPTION_KEY),
+        access.token,
         `${env.WEBHOOK_BASE_URL}/webhooks/shopify`,
         WEBHOOK_TOPICS,
       );

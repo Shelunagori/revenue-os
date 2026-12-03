@@ -67,7 +67,7 @@ async function handleShopify(
       return 'processed';
     case 'app/uninstalled':
       await sql`
-        UPDATE shopify_shops SET uninstalled_at = now(), access_token_enc = NULL, webhooks_registered = false, updated_at = now()
+        UPDATE shopify_shops SET uninstalled_at = now(), access_token_enc = NULL, refresh_token_enc = NULL, webhooks_registered = false, updated_at = now()
         WHERE tenant_id = ${tenantId} AND shop_domain = ${String(p.myshopify_domain ?? p.domain ?? '')}`.execute(
         tx,
       );

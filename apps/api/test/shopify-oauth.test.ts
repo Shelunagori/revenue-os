@@ -29,9 +29,21 @@ class FakeShopify implements ShopifyClient {
     return { id: 'gid://c', status: 'PENDING' };
   }
   async tagOrder() {}
+  async refreshToken() {
+    return { accessToken: 'shpat_r', scope: this.scope };
+  }
+  async migrateToken() {
+    return { accessToken: 'shpat_m', scope: this.scope };
+  }
   async exchangeCode(shop: string, code: string) {
     this.exchanges.push({ shop, code });
-    return { accessToken: `shpat_${code}`, scope: this.scope };
+    return {
+      accessToken: `shpat_${code}`,
+      scope: this.scope,
+      expiresIn: 3600,
+      refreshToken: `shprt_${code}`,
+      refreshTokenExpiresIn: 7776000,
+    };
   }
   async registerWebhooks(shop: string, token: string, callbackUrl: string, topics: string[]) {
     if (this.failRegistration) throw new Error('shopify down');
@@ -309,6 +321,29 @@ describe('GET /integrations/shopify/callback', () => {
       }),
     ]);
     expect(JSON.stringify(res.json())).not.toMatch(/shpat_|v1:/);
+  });
+});
+
+describe('expiring offline tokens at install', () => {
+  it('stores the refresh token encrypted with expiries, and a reinstall clears needs_reauth', async () => {
+    const { state, cookie } = await startInstall();
+    await callback(
+      signedQuery({ code: 'c1', shop: 'acme.myshopify.com', state, timestamp: '1' }),
+      cookie,
+    );
+    let r = (await shops()).rows[0];
+    expect(r.refresh_token_enc).toMatch(/^v1:/);
+    expect(r.refresh_token_enc).not.toContain('shprt_');
+    expect(r.access_token_expires_at).not.toBeNull();
+    expect(r.refresh_token_expires_at).not.toBeNull();
+    await ownerQuery(`UPDATE shopify_shops SET needs_reauth = true`);
+    const again = await startInstall();
+    await callback(
+      signedQuery({ code: 'c2', shop: 'acme.myshopify.com', state: again.state, timestamp: '2' }),
+      again.cookie,
+    );
+    r = (await shops()).rows[0];
+    expect(r.needs_reauth).toBe(false);
   });
 });
 

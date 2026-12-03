@@ -186,12 +186,30 @@ import { FakeLlm } from '../src/modules/llm/providers.js';
 import { SimulatedVoiceProvider } from '../src/modules/voice/providers.js';
 import { placeAiCall } from '../src/modules/voice/core.js';
 import { evaluateCredit, tagCreditedOrder } from '../src/modules/billing/credits.js';
-import type { ShopifyClient } from '../src/modules/shopify/client.js';
+import type { ShopifyClient, ShopifyTokens } from '../src/modules/shopify/client.js';
 
 export class FakeShopifyClient implements ShopifyClient {
   discounts: { shop: string; code: string; percent: number; endsAt: string }[] = [];
   async exchangeCode() {
     return { accessToken: 'shpat_fake', scope: 'read_orders,read_customers,write_discounts' };
+  }
+  async refreshToken(_shop: string, _refreshToken: string): Promise<ShopifyTokens> {
+    return {
+      accessToken: 'shpat_refreshed',
+      scope: '',
+      expiresIn: 3600,
+      refreshToken: 'shprt_refreshed',
+      refreshTokenExpiresIn: 7776000,
+    };
+  }
+  async migrateToken(_shop: string, _legacy: string): Promise<ShopifyTokens> {
+    return {
+      accessToken: 'shpat_migrated',
+      scope: '',
+      expiresIn: 3600,
+      refreshToken: 'shprt_migrated',
+      refreshTokenExpiresIn: 7776000,
+    };
   }
   async registerWebhooks(_s: string, _t: string, _u: string, topics: string[]) {
     return topics.map((topic) => ({ topic, ok: true, error: null }));

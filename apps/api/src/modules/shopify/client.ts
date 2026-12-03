@@ -1,6 +1,35 @@
 /** Port for the Shopify calls we make; faked in tests. */
+/** Offline access token; expiring tokens carry a rotating refresh token (Shopify, 2026-12+). */
+export interface ShopifyTokens {
+  accessToken: string;
+  scope: string;
+  /** seconds; absent = legacy non-expiring token */
+  expiresIn?: number;
+  refreshToken?: string;
+  refreshTokenExpiresIn?: number;
+}
+
+/**
+ * Token endpoint failure. `reauth`: Shopify refused the grant (401/400): the merchant
+ * must reconnect. `transient`: 429/5xx/network: retry later with the SAME refresh token.
+ * The message never contains a token.
+ */
+export class ShopifyTokenError extends Error {
+  constructor(
+    readonly kind: 'reauth' | 'transient',
+    readonly status: number | null,
+    detail: string,
+  ) {
+    super(`shopify token request failed (${kind}${status ? ` ${status}` : ''}): ${detail}`);
+  }
+}
+
 export interface ShopifyClient {
-  exchangeCode(shop: string, code: string): Promise<{ accessToken: string; scope: string }>;
+  exchangeCode(shop: string, code: string): Promise<ShopifyTokens>;
+  /** grant_type=refresh_token; returns a NEW access token and a NEW refresh token. */
+  refreshToken(shop: string, refreshToken: string): Promise<ShopifyTokens>;
+  /** One-time exchange of a legacy non-expiring token (invalidates the old one). */
+  migrateToken(shop: string, legacyToken: string): Promise<ShopifyTokens>;
   registerWebhooks(
     shop: string,
     accessToken: string,
@@ -51,6 +80,21 @@ export const WEBHOOK_TOPICS = [
   'APP_PURCHASES_ONE_TIME_UPDATE',
 ];
 
+interface TokenBody {
+  access_token?: string;
+  scope?: string;
+  expires_in?: number;
+  refresh_token?: string;
+  refresh_token_expires_in?: number;
+}
+const toTokens = (b: TokenBody): ShopifyTokens => ({
+  accessToken: b.access_token!,
+  scope: b.scope ?? '',
+  ...(b.expires_in ? { expiresIn: b.expires_in } : {}),
+  ...(b.refresh_token ? { refreshToken: b.refresh_token } : {}),
+  ...(b.refresh_token_expires_in ? { refreshTokenExpiresIn: b.refresh_token_expires_in } : {}),
+});
+
 export class HttpShopifyClient implements ShopifyClient {
   constructor(
     private readonly apiKey: string,
@@ -59,17 +103,75 @@ export class HttpShopifyClient implements ShopifyClient {
     private readonly fetchFn: typeof fetch = fetch,
   ) {}
 
-  async exchangeCode(shop: string, code: string) {
+  async exchangeCode(shop: string, code: string): Promise<ShopifyTokens> {
     const res = await this.fetchFn(`https://${shop}/admin/oauth/access_token`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', accept: 'application/json' },
-      body: JSON.stringify({ client_id: this.apiKey, client_secret: this.apiSecret, code }),
+      // expiring=1: required for apps created on/after 2026-12-01
+      body: JSON.stringify({
+        client_id: this.apiKey,
+        client_secret: this.apiSecret,
+        code,
+        expiring: '1',
+      }),
       signal: AbortSignal.timeout(10_000),
     });
     if (!res.ok) throw new Error(`token exchange failed: ${res.status}`);
-    const body = (await res.json()) as { access_token?: string; scope?: string };
+    const body = (await res.json()) as TokenBody;
     if (!body.access_token) throw new Error('token exchange returned no token');
-    return { accessToken: body.access_token, scope: body.scope ?? '' };
+    return toTokens(body);
+  }
+
+  async refreshToken(shop: string, refreshToken: string): Promise<ShopifyTokens> {
+    return this.tokenForm(shop, { grant_type: 'refresh_token', refresh_token: refreshToken });
+  }
+
+  async migrateToken(shop: string, legacyToken: string): Promise<ShopifyTokens> {
+    const OFFLINE = 'urn:shopify:params:oauth:token-type:offline-access-token';
+    return this.tokenForm(shop, {
+      grant_type: 'urn:ietf:params:oauth:grant-type:token-exchange',
+      subject_token: legacyToken,
+      subject_token_type: OFFLINE,
+      requested_token_type: OFFLINE,
+      expiring: '1',
+    });
+  }
+
+  private async tokenForm(shop: string, params: Record<string, string>): Promise<ShopifyTokens> {
+    let res: Response;
+    try {
+      res = await this.fetchFn(`https://${shop}/admin/oauth/access_token`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/x-www-form-urlencoded',
+          accept: 'application/json',
+        },
+        body: new URLSearchParams({
+          client_id: this.apiKey,
+          client_secret: this.apiSecret,
+          ...params,
+        }).toString(),
+        signal: AbortSignal.timeout(10_000),
+      });
+    } catch (e) {
+      throw new ShopifyTokenError('transient', null, e instanceof Error ? e.name : 'network');
+    }
+    if (!res.ok) {
+      // only Shopify's short error code is kept: the body could echo the request
+      const code = await res
+        .json()
+        .then((b: unknown) => {
+          const er = (b as { error?: unknown } | null)?.error;
+          return typeof er === 'string' ? er.slice(0, 60) : '';
+        })
+        .catch(() => '');
+      const kind = res.status === 429 || res.status >= 500 ? 'transient' : 'reauth';
+      throw new ShopifyTokenError(kind, res.status, safeShopifyError(code || res.statusText));
+    }
+    const body = (await res.json()) as TokenBody;
+    if (!body.access_token)
+      throw new ShopifyTokenError('transient', res.status, 'no token in response');
+    return toTokens(body);
   }
 
   private async graphql<T>(

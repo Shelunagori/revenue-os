@@ -29,6 +29,7 @@ describe('HttpShopifyClient (contract)', () => {
       client_id: 'key',
       client_secret: 'secret',
       code: 'code1',
+      expiring: '1',
     });
   });
 

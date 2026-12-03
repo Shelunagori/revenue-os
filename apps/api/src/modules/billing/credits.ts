@@ -1,6 +1,6 @@
 import { sql } from 'kysely';
 import { withContext, type Db, type Tx } from '../../db/client.js';
-import { decrypt } from '../../lib/crypto.js';
+import { shopAccessToken } from '../shopify/tokens.js';
 import type { Queue } from '../../queue/queue.js';
 import type { JourneyDeps } from '../journeys/deps.js';
 import { journeyEvent } from '../journeys/events.js';
@@ -252,16 +252,12 @@ export async function tagCreditedOrder(
       .where('uninstalled_at', 'is', null)
       .where('access_token_enc', 'is not', null)
       .executeTakeFirst();
-    return shop?.access_token_enc
-      ? {
-          shop: shop.shop_domain,
-          token: decrypt(shop.access_token_enc, deps.env.ENCRYPTION_KEY),
-          orderId: r.external_id,
-        }
-      : null;
+    return shop ? { shop: shop.shop_domain, orderId: r.external_id } : null;
   });
   if (!target) return;
-  await deps.shopify.tagOrder(target.shop, target.token, `gid://shopify/Order/${target.orderId}`, [
+  const access = await shopAccessToken(db, deps, { tenantId: job.tenantId, shop: target.shop });
+  if (!access) return;
+  await deps.shopify.tagOrder(access.shop, access.token, `gid://shopify/Order/${target.orderId}`, [
     SHOPIFY_TAG,
   ]);
   await withContext(db, ctx, (tx) =>

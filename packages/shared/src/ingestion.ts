@@ -187,6 +187,8 @@ export const IntegrationsResponse = z.object({
       installedAt: z.string(),
       uninstalledAt: z.string().nullable(),
       webhooksRegistered: z.boolean(),
+      /** Shopify refused the refresh token: the merchant must reconnect. */
+      needsReauth: z.boolean(),
       webhookTopics: z.array(
         z.object({
           topic: z.string(),

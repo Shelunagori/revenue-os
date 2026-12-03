@@ -16,8 +16,8 @@ import {
 } from '@revenue-os/shared';
 import { withContext, type Db } from '../../db/client.js';
 import { audit } from '../../lib/audit.js';
-import { decrypt } from '../../lib/crypto.js';
 import { AppError, parse } from '../../lib/errors.js';
+import { shopAccessToken, ShopReauthError } from '../shopify/tokens.js';
 import type { JourneyDeps } from '../journeys/deps.js';
 import { getSettings, useSimulated } from '../journeys/settings.js';
 import { isPreviewBot } from './links.js';
@@ -204,6 +204,22 @@ export async function billingRoutes(
     },
   );
 
+  /** Valid (refreshed if needed) token for the tenant's shop; plain-language errors. */
+  const shopifyToken = async (tenantId: string, shop: string, now: Date) => {
+    try {
+      const t = await shopAccessToken(db, deps, { tenantId, shop }, now);
+      if (t) return t;
+    } catch (e) {
+      if (e instanceof ShopReauthError)
+        throw new AppError(
+          'CONFLICT',
+          'Reconnect your Shopify store in Integrations, then try again.',
+        );
+      throw e;
+    }
+    throw new AppError('CONFLICT', 'No connected Shopify store');
+  };
+
   /* ------------------------------- top-ups --------------------------------- */
   app.post('/billing/topups', owner, async (req, reply) => {
     const body = parse(TopupBody, req.body);
@@ -249,13 +265,13 @@ export async function billingRoutes(
         topupId: t.id,
         status: 'pending' as const,
         shop: shop!.shop_domain,
-        token: decrypt(shop!.access_token_enc!, deps.env.ENCRYPTION_KEY),
       };
     });
     if (plan.status === 'active')
       return reply.code(201).send({ topupId: plan.topupId, status: 'active' });
+    const access = await shopifyToken(req.auth!.tenantId!, plan.shop!, now);
 
-    const charge = await deps.shopify.createOneTimeCharge(plan.shop!, plan.token!, {
+    const charge = await deps.shopify.createOneTimeCharge(access.shop, access.token, {
       name: `Revenue OS wallet top-up $${body.amountMajor}`,
       amount: `${body.amountMajor}.00`,
       returnUrl: `${deps.env.APP_URL}/api/v1/billing/topups/${plan.topupId}/return`,
@@ -305,9 +321,11 @@ export async function billingRoutes(
     )
       return done('unknown');
     if (info.t.status === 'active') return done('ok');
+    const access = await shopifyToken(tenantId, info.shop.shop_domain, clock()).catch(() => null);
+    if (!access) return done('unknown');
     const charge = await deps.shopify.getOneTimeCharge(
-      info.shop.shop_domain,
-      decrypt(info.shop.access_token_enc, deps.env.ENCRYPTION_KEY),
+      access.shop,
+      access.token,
       info.t.provider_ref,
     );
     const status = charge.status.toUpperCase();

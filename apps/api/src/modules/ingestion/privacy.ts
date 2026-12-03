@@ -210,7 +210,7 @@ export async function handleShopRedact(
     tx,
   );
   await sql`
-    UPDATE shopify_shops SET access_token_enc = NULL, uninstalled_at = COALESCE(uninstalled_at, now()), updated_at = now()
+    UPDATE shopify_shops SET access_token_enc = NULL, refresh_token_enc = NULL, uninstalled_at = COALESCE(uninstalled_at, now()), updated_at = now()
     WHERE tenant_id = ${tenantId} AND shop_domain = ${shop}`.execute(tx);
   await tx
     .insertInto('privacy_requests')

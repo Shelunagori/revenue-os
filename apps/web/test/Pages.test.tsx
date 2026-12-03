@@ -336,6 +336,7 @@ describe('Integrations', () => {
             installedAt: '2026-11-01T00:00:00Z',
             uninstalledAt: null,
             webhooksRegistered: false,
+            needsReauth: false,
             webhookTopics: [
               {
                 topic: 'CHECKOUTS_CREATE',
@@ -403,6 +404,26 @@ describe('Integrations', () => {
     await waitFor(() =>
       expect(go).toHaveBeenCalledWith(expect.stringContaining('oauth/authorize')),
     );
+  });
+  it('a store whose refresh token was refused shows "Reconnect needed" with Reconnect as the action', async () => {
+    const r = routes().map((x) =>
+      x[0] === '/integrations'
+        ? ([
+            '/integrations',
+            {
+              ...(x[1] as { shopify: object[] }),
+              shopify: [{ ...(x[1] as { shopify: object[] }).shopify[0], needsReauth: true }],
+            },
+          ] as typeof x)
+        : x,
+    );
+    mockApi(r);
+    renderInShell(<IntegrationsPage navigate={vi.fn()} />, {
+      me: { ...ME, user: { ...ME.user, isDemo: false } },
+    });
+    expect(await screen.findByText('Reconnect needed')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Retry webhook setup' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Reconnect' }).className).toContain('btn-primary');
   });
   it('with no connected store, the connect form is shown and navigates', async () => {
     const r = routes().map((x) =>

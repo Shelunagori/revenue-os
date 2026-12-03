@@ -224,6 +224,8 @@ export function IntegrationsPage({
                           </span>
                           {s.uninstalledAt ? (
                             <Badge tone="grey">Uninstalled</Badge>
+                          ) : s.needsReauth ? (
+                            <Badge tone="red">Reconnect needed</Badge>
                           ) : s.webhooksRegistered ? (
                             <Badge tone="green">Connected</Badge>
                           ) : (
@@ -254,7 +256,13 @@ export function IntegrationsPage({
                               ))}
                             </ul>
                             <div className="flex flex-wrap gap-2 border-t border-border px-4 py-3">
-                              {!s.webhooksRegistered && (
+                              {s.needsReauth && (
+                                <p className="w-full text-sm text-fg-2">
+                                  Shopify stopped accepting our access for this store. Reconnect to
+                                  restore orders, discounts and billing.
+                                </p>
+                              )}
+                              {!s.webhooksRegistered && !s.needsReauth && (
                                 <button
                                   className="btn-primary"
                                   disabled={isDemo || retrying}
@@ -264,7 +272,7 @@ export function IntegrationsPage({
                                 </button>
                               )}
                               <button
-                                className="btn-secondary"
+                                className={s.needsReauth ? 'btn-primary' : 'btn-secondary'}
                                 disabled={isDemo}
                                 onClick={() => startInstall(s.shopDomain)}
                               >

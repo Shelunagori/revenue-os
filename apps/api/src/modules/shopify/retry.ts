@@ -1,6 +1,6 @@
 import { sql } from 'kysely';
 import { withContext, type Db } from '../../db/client.js';
-import { decrypt } from '../../lib/crypto.js';
+import { shopAccessToken } from './tokens.js';
 import type { JourneyDeps } from '../journeys/deps.js';
 import { safeShopifyError, WEBHOOK_TOPICS } from './client.js';
 import { saveWebhookResults } from './webhooks.js';
@@ -18,23 +18,17 @@ export async function retryWebhookRegistration(
   let ok = 0;
   for (const s of rows) {
     const ctx = { tenantId: s.tenant_id, userId: null };
-    const enc = await withContext(
-      db,
-      ctx,
-      async (tx) =>
-        (
-          await tx
-            .selectFrom('shopify_shops')
-            .select('access_token_enc')
-            .where('shop_domain', '=', s.shop_domain)
-            .executeTakeFirst()
-        )?.access_token_enc,
-    );
-    if (!enc) continue;
+    let access: { shop: string; token: string } | null;
+    try {
+      access = await shopAccessToken(db, deps, { tenantId: s.tenant_id, shop: s.shop_domain });
+    } catch {
+      continue; // needs reauth or Shopify unavailable: next round / Reconnect
+    }
+    if (!access) continue;
     const results = await deps.shopify
       .registerWebhooks(
         s.shop_domain,
-        decrypt(enc, deps.env.ENCRYPTION_KEY),
+        access.token,
         `${deps.env.WEBHOOK_BASE_URL}/webhooks/shopify`,
         WEBHOOK_TOPICS,
       )

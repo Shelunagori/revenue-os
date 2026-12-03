@@ -57,6 +57,10 @@ export interface ShopifyShopsTable {
   scopes: ColumnType<string, string | undefined, string>;
   webhooks_registered: ColumnType<boolean, boolean | undefined, boolean>;
   webhook_topics: ColumnType<unknown, string | undefined, string>;
+  refresh_token_enc: string | null;
+  access_token_expires_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  refresh_token_expires_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  needs_reauth: ColumnType<boolean, boolean | undefined, boolean>;
   installed_at: Timestamp;
   uninstalled_at: Timestamp | null;
   updated_at: Timestamp;
