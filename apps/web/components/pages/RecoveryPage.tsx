@@ -353,6 +353,19 @@ export function JourneyDrawer({
       setNotice(e instanceof ApiError ? e.message : 'Failed');
     }
   };
+  const preview = async () => {
+    try {
+      await api(`/simulator/journeys/${id}/preview-window`, { method: 'POST', body: '{}' });
+      setNotice(
+        'Preview: the next step ran as if it were 9:00 AM their time (simulated, nothing real sent).',
+      );
+      await res.reload();
+      onChanged();
+    } catch (e) {
+      setNotice(e instanceof ApiError ? e.message : 'Failed');
+    }
+  };
+  const opensAt = d?.nextWindowOpensAt ?? null;
   const sendReply = async (e: FormEvent) => {
     e.preventDefault();
     try {
@@ -402,9 +415,20 @@ export function JourneyDrawer({
       footer={
         j && !j.isHoldout && ['scheduled', 'active'].includes(j.status) ? (
           <>
-            <button className="btn-primary flex-1" onClick={fastForward}>
-              Fast-forward step
-            </button>
+            {opensAt ? (
+              <div className="flex w-full flex-col gap-2">
+                <p className="rounded-card bg-warn-soft p-2 text-sm text-warn" role="note">
+                  Quiet hours: next step opens {shopperTime(opensAt, tz)}.
+                </p>
+                <button className="btn-primary" onClick={preview}>
+                  Preview at 9:00 AM their time
+                </button>
+              </div>
+            ) : (
+              <button className="btn-primary flex-1" onClick={fastForward}>
+                Fast-forward step
+              </button>
+            )}
             <button
               className="btn-secondary flex-1"
               onClick={() => setReplying((r) => !r)}
@@ -488,7 +512,12 @@ export function JourneyDrawer({
                       aria-hidden="true"
                       className={`absolute -left-[26px] top-1 h-2.5 w-2.5 rounded-full ${e.type === 'link_clicked' ? 'bg-info' : future ? 'border-2 border-fg bg-surface' : 'bg-fg'}`}
                     />
-                    <p className="font-medium text-fg">{eventLabel(e)}</p>
+                    <p className="font-medium text-fg">
+                      {eventLabel(e)}
+                      {e.count && e.count > 1 ? (
+                        <span className="ml-2 text-sm font-normal text-fg-2">{e.count} times</span>
+                      ) : null}
+                    </p>
                     <p className="text-sm text-fg-2">{shopperTime(e.createdAt, tz)}</p>
                     {text && (
                       <p

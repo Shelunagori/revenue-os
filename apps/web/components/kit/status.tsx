@@ -80,6 +80,8 @@ export const EVENT_LABEL: Record<string, string> = {
   credit_evaluated: 'Billing checked',
   paused_wallet_empty: 'Paused: wallet empty',
   fast_forwarded: 'Skipped ahead (demo)',
+  fast_forward_blocked: 'Fast-forward blocked: outside 9 AM–9 PM their time',
+  previewed_at_window: 'Preview at 9:00 AM their time (demo)',
   checkout_merged: 'Another cart merged in',
 };
 
@@ -231,6 +233,8 @@ export const EVENT_ICON: Record<string, LucideIcon> = {
   credit_evaluated: CreditCard,
   paused_wallet_empty: PauseCircle,
   fast_forwarded: SkipForward,
+  fast_forward_blocked: Moon,
+  previewed_at_window: SkipForward,
   checkout_merged: ShoppingCart,
 };
 

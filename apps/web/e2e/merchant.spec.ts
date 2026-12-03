@@ -55,6 +55,19 @@ test('recovery: tabs and filters live in the URL; a row opens the timeline drawe
   await expect(drawer.getByText('Cart abandoned')).toBeVisible();
   await expect(page).toHaveURL(/open=/);
   await expectAccessible(page);
+
+  // an open journey: inside the window the step can be fast-forwarded; in quiet
+  // hours the drawer warns first and offers the demo preview instead (any hour)
+  await page.goto('/app/recovery?tab=in_progress');
+  await page.locator('tbody tr').first().click();
+  const ff = drawer.getByRole('button', { name: 'Fast-forward step' });
+  const pv = drawer.getByRole('button', { name: 'Preview at 9:00 AM their time' });
+  await expect(ff.or(pv)).toBeVisible();
+  if (await pv.isVisible()) {
+    await expect(drawer.getByRole('note')).toContainText('next step opens');
+    await expect(drawer.getByText('Skipped ahead (demo)')).toHaveCount(0);
+  }
+  await expectAccessible(page);
 });
 
 test('pagination: next page then back returns the same first row', async ({ merchant: page }) => {

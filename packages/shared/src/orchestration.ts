@@ -176,8 +176,22 @@ export const JourneyEvent = z.object({
   type: z.string(),
   detail: z.record(z.string(), z.unknown()),
   createdAt: z.string(),
+  /** Consecutive identical events collapsed into this row (absent = 1). */
+  count: z.number().int().optional(),
 });
 export type JourneyEvent = z.infer<typeof JourneyEvent>;
+
+/** Timeline: consecutive events with the same type and detail become one row with a count. */
+export function collapseEvents(events: JourneyEvent[]): JourneyEvent[] {
+  const out: JourneyEvent[] = [];
+  for (const e of events) {
+    const prev = out[out.length - 1];
+    if (prev && prev.type === e.type && JSON.stringify(prev.detail) === JSON.stringify(e.detail)) {
+      out[out.length - 1] = { ...e, count: (prev.count ?? 1) + 1 };
+    } else out.push(e);
+  }
+  return out;
+}
 
 export type JourneysResponse = z.infer<typeof JourneysResponse>;
 export const JourneyMessage = z.object({
@@ -195,6 +209,8 @@ export const JourneyDetailResponse = z.object({
   events: z.array(JourneyEvent),
   consent: z.object({ sms: z.string(), voice: z.string() }),
   messages: z.array(JourneyMessage),
+  /** When the shopper's 9:00–21:00 window next opens, if it is closed right now. */
+  nextWindowOpensAt: z.string().nullable(),
 });
 export type JourneyDetailResponse = z.infer<typeof JourneyDetailResponse>;
 

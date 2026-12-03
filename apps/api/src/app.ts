@@ -181,9 +181,9 @@ export async function buildApp(env: Env, deps: AppDeps = {}): Promise<FastifyIns
       await tickJourneys(db, queue);
       await sweepStaleCalls(db);
     });
-    await queue.work(JOURNEY_QUEUES.advance, (data) =>
-      advanceJourney(db, queue, journeyDeps, data as { tenantId: string; journeyId: string }),
-    );
+    await queue.work(JOURNEY_QUEUES.advance, async (data) => {
+      await advanceJourney(db, queue, journeyDeps, data as { tenantId: string; journeyId: string });
+    });
     await queue.work(JOURNEY_QUEUES.send, (data) =>
       sendMessage(db, journeyDeps, data as { tenantId: string; messageId: string }),
     );

@@ -22,6 +22,8 @@ export async function sendMessage(
   deps: JourneyDeps,
   job: { tenantId: string; messageId: string },
   now: Date = new Date(),
+  /** Demo "Preview at 9:00 AM": `now` is the shopper's window opening. Simulated messages only. */
+  opts: { preview?: boolean } = {},
 ) {
   const ctx = { tenantId: job.tenantId, userId: null };
   const claimed = await withContext(db, ctx, async (tx) => {
@@ -32,6 +34,7 @@ export async function sendMessage(
       .forUpdate()
       .executeTakeFirst();
     if (!m || m.status !== 'queued') return null;
+    if (opts.preview && m.provider !== 'simulated') return null; // never a real provider
     // Last line of defence, before any gate (consent, quiet hours, deferral): a demo
     // tenant's message is never handed to a real provider, even if it was stored as
     // one (e.g. queued before the tenant became a demo). The DB trigger forbids

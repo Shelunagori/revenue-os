@@ -288,7 +288,9 @@ export async function advanceJourney(
   deps: JourneyDeps,
   job: { tenantId: string; journeyId: string },
   now: Date = new Date(),
-): Promise<void> {
+  /** inline: return the message ids instead of queueing them (demo preview sends them itself). */
+  opts: { inline?: boolean } = {},
+): Promise<string[]> {
   const toSend = await withContext(db, { tenantId: job.tenantId, userId: null }, async (tx) => {
     const journey = await tx
       .selectFrom('recovery_journeys')
@@ -357,6 +359,7 @@ export async function advanceJourney(
     }
     return ctx.toSend;
   });
+  if (opts.inline) return toSend;
   for (const messageId of toSend) {
     await queue.enqueue(
       JOURNEY_QUEUES.send,
@@ -364,6 +367,27 @@ export async function advanceJourney(
       { singletonKey: messageId },
     );
   }
+  return toSend;
+}
+
+/** When the shopper's contact window next opens, or null if it is open now (or unknown). */
+export async function windowOpensAt(tx: Tx, journeyId: string, now: Date): Promise<Date | null> {
+  const c = await tx
+    .selectFrom('recovery_journeys as j')
+    .innerJoin('checkouts as c', 'c.id', 'j.checkout_id')
+    .select(['c.phone_e164', 'c.country_code', 'c.province_code'])
+    .where('j.id', '=', journeyId)
+    .executeTakeFirst();
+  if (!c?.phone_e164) return null;
+  const next = nextAllowedAt(
+    now,
+    candidateZones({
+      phoneE164: c.phone_e164,
+      countryCode: c.country_code,
+      province: c.province_code,
+    }),
+  );
+  return next && next > now ? next : null;
 }
 
 /* ------------------------------ step logic ------------------------------- */
@@ -439,8 +463,19 @@ async function deferEvent(
   step: JourneyStep,
   g: { until: Date; reason: 'quiet_hours' | 'wallet_empty' },
 ) {
-  if (g.reason === 'quiet_hours')
-    return event(ctx, 'deferred_quiet_hours', { step, until: g.until.toISOString() });
+  if (g.reason === 'quiet_hours') {
+    const until = g.until.toISOString();
+    // one "waiting" entry per night, not one per re-run of the step
+    const prev = await ctx.tx
+      .selectFrom('journey_events')
+      .select(['type', 'detail'])
+      .where('journey_id', '=', ctx.journey.id)
+      .orderBy('id', 'desc')
+      .executeTakeFirst();
+    const d = prev?.detail as { until?: string } | undefined;
+    if (prev?.type === 'deferred_quiet_hours' && d?.until === until) return;
+    return event(ctx, 'deferred_quiet_hours', { step, until });
+  }
   // one "paused" entry per pause, not one per re-check
   const last = await ctx.tx
     .selectFrom('journey_events')

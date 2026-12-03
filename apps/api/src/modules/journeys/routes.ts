@@ -16,6 +16,7 @@ import {
   type JourneyDetailResponse,
   type JourneysResponse,
   type JourneySummary,
+  collapseEvents,
 } from '@revenue-os/shared';
 import { withContext, type Db, type Tx } from '../../db/client.js';
 import { shoppersByJourney } from './shopper.js';
@@ -27,7 +28,8 @@ import type { Queue } from '../../queue/queue.js';
 import { activeAttestation, effectiveConsentState, recordConsent } from '../compliance/consent.js';
 import { handleInbound } from '../messaging/inbound.js';
 import type { JourneyDeps } from './deps.js';
-import { JOURNEY_QUEUES } from './engine.js';
+import { advanceJourney, JOURNEY_QUEUES, windowOpensAt } from './engine.js';
+import { sendMessage } from '../messaging/send.js';
 import { journeyEvent } from './events.js';
 import { getSettings, saveSettings } from './settings.js';
 import { placeAiCall } from '../voice/core.js';
@@ -331,13 +333,16 @@ export async function journeyRoutes(
           // the shopper's phone stays server-side: states only
           consent: { sms: consent?.sms ?? 'unknown', voice: consent?.voice ?? 'unknown' },
           messages: msgs.map((m) => ({ ...m, at: iso(m.at)! })),
-          events: events.map((e) => ({
-            id: Number(e.id),
-            journeyId: e.journey_id,
-            type: e.type,
-            detail: e.detail as Record<string, unknown>,
-            createdAt: iso(e.created_at)!,
-          })),
+          events: collapseEvents(
+            events.map((e) => ({
+              id: Number(e.id),
+              journeyId: e.journey_id,
+              type: e.type,
+              detail: e.detail as Record<string, unknown>,
+              createdAt: iso(e.created_at)!,
+            })),
+          ),
+          nextWindowOpensAt: iso(await windowOpensAt(tx, id, clock())),
         };
       });
     },
@@ -409,6 +414,29 @@ export async function journeyRoutes(
     async (req, reply) => {
       const id = parse(z.string().uuid(), req.params.id);
       const now = clock();
+      // Quiet hours: nothing runs. Each attempt is audited; the timeline gets one
+      // "blocked" row per attempt, which the detail view collapses into a count.
+      const opensAt = await withContext(db, ctx(req), async (tx) => {
+        await simulatedOnly(tx, req.auth!.tenantId!);
+        const at = await windowOpensAt(tx, id, now);
+        if (!at) return null;
+        await audit(tx, {
+          tenantId: req.auth!.tenantId!,
+          actorUserId: req.auth!.userId,
+          action: 'simulator.fast_forward_blocked',
+          target: id,
+          ip: req.ip,
+          meta: { reason: 'quiet_hours', opensAt: at.toISOString() },
+        });
+        await journeyEvent(tx, req.auth!.tenantId!, id, 'fast_forward_blocked', {
+          opensAt: at.toISOString(),
+        });
+        return at;
+      });
+      if (opensAt)
+        throw new AppError('CONFLICT', "It's outside 9 AM–9 PM their time. Next step opens then.", {
+          opensAt: opensAt.toISOString(),
+        });
       // If the journey is waiting on an AI call, "fast-forward" dials it now.
       // Simulated mode only; skips ONLY the 30 min contact gap: consent, quiet
       // hours and journey state are still enforced by the dialer.
@@ -461,6 +489,51 @@ export async function journeyRoutes(
         { singletonKey: id },
       );
       return reply.code(202).send({ status: 'scheduled' });
+    },
+  );
+
+  /**
+   * Demo only: run the journey's next step as if the shopper's clock were at the
+   * opening of their 9:00 window. Simulated tenants only, and the send path
+   * refuses any non-simulated message (sendMessage preview). Real sends and their
+   * quiet-hours gates are untouched.
+   */
+  app.post<{ Params: { id: string } }>(
+    '/simulator/journeys/:id/preview-window',
+    manage,
+    async (req, reply) => {
+      const id = parse(z.string().uuid(), req.params.id);
+      const tenantId = req.auth!.tenantId!;
+      const at = await withContext(db, ctx(req), async (tx) => {
+        await simulatedOnly(tx, tenantId);
+        const s = await getSettings(tx, tenantId);
+        if (!s.simulatedMode) throw new AppError('CONFLICT', 'Preview is demo-only');
+        const opens = (await windowOpensAt(tx, id, clock())) ?? clock();
+        const j = await tx
+          .updateTable('recovery_journeys')
+          .set({ next_step_at: opens })
+          .where('id', '=', id)
+          .where('status', 'in', ['scheduled', 'active'])
+          .returning('id')
+          .executeTakeFirst();
+        if (!j) throw new AppError('NOT_FOUND', 'No open journey with this id');
+        await audit(tx, {
+          tenantId,
+          actorUserId: req.auth!.userId,
+          action: 'simulator.preview_window',
+          target: id,
+          ip: req.ip,
+          meta: { at: opens.toISOString() },
+        });
+        await journeyEvent(tx, tenantId, id, 'previewed_at_window', { at: opens.toISOString() });
+        return opens;
+      });
+      const ids = await advanceJourney(db, queue, deps, { tenantId, journeyId: id }, at, {
+        inline: true,
+      });
+      for (const messageId of ids)
+        await sendMessage(db, deps, { tenantId, messageId }, at, { preview: true });
+      return reply.code(202).send({ status: 'previewed', at: at.toISOString() });
     },
   );
 }
