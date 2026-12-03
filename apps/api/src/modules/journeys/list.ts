@@ -49,7 +49,9 @@ function filters(q: Query, now: Date): RawBuilder<unknown>[] {
   if (q.consent === 'none') w.push(sql`NOT ${consentFor('sms')} AND NOT ${consentFor('voice')}`);
   if (q.q) {
     const like = `%${q.q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
-    w.push(sql`(c.external_id ILIKE ${like} OR cu.first_name ILIKE ${like})`);
+    w.push(
+      sql`(c.external_id ILIKE ${like} OR c.display_name ILIKE ${like} OR cu.first_name ILIKE ${like})`,
+    );
   }
   return w;
 }

@@ -125,6 +125,8 @@ export const JourneySummary = z.object({
   expiresAt: z.string(),
   checkout: z.object({
     externalId: z.string(),
+    /** Shown to people as "#{number}" (Shopify name); externalId is the internal key. */
+    number: z.string(),
     source: z.string(),
     totalMinor: z.number().nullable(),
     currency: z.string().nullable(),
@@ -414,6 +416,7 @@ export const ConversationsQuery = ListQuery({
 export const ConversationSummary = z.object({
   id: z.string().uuid(), // journey id
   checkoutExternalId: z.string(),
+  checkoutNumber: z.string(),
   shopper: ShopperInfo,
   channels: z.array(z.enum(['sms', 'call'])),
   lastAt: z.string(),

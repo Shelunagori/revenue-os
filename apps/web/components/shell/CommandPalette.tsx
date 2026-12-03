@@ -104,7 +104,7 @@ export function CommandPalette({
                     <Item key={j.id} onSelect={() => go(`/app/recovery?range=90d&open=${j.id}`)}>
                       <ShoppingCart className="h-4 w-4 text-fg-3" aria-hidden="true" />
                       <span className="flex-1">
-                        {j.shopper.firstName ?? 'Shopper'} · #{j.checkout.externalId}
+                        {j.shopper.firstName ?? 'Shopper'} · #{j.checkout.number}
                       </span>
                       <span className="num text-fg-2">
                         {money(j.checkout.totalMinor, j.checkout.currency)}

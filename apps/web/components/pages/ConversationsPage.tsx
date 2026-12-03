@@ -44,7 +44,7 @@ export function ConversationsPage() {
     downloadCsv(`conversations-${url.range}.csv`, [
       ['checkout', 'shopper', 'channels', 'outcome', 'last_activity', 'texts', 'calls'],
       ...all.items.map((c) => [
-        c.checkoutExternalId,
+        c.checkoutNumber,
         c.shopper.firstName,
         c.channels.join('+'),
         c.outcome ? CONVO_OUTCOME[c.outcome]![0] : '',
@@ -185,7 +185,7 @@ function Thread({ id, onChanged }: { id: string | null; onChanged: () => Promise
                 {d.conversation.shopper.firstName ?? 'Shopper'}
               </p>
               <p className="text-base text-fg-2">
-                Checkout #{d.conversation.checkoutExternalId}
+                Checkout #{d.conversation.checkoutNumber}
                 {tz ? ' · times shown in their time zone' : ''}
               </p>
             </div>

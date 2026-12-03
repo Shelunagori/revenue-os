@@ -16,6 +16,8 @@ export interface NormalizedCustomer {
 export interface NormalizedCheckout {
   source: Source;
   externalId: string;
+  /** What people see as the checkout number (Shopify `name`, e.g. "#1001"). */
+  displayName: string | null;
   status: 'open' | 'abandoned' | 'payment_declined' | 'completed';
   customer: NormalizedCustomer | null;
   email: string | null;
@@ -160,6 +162,7 @@ export function normalizeShopifyCheckout(p: Json): NormalizedCheckout {
     // 2026-10 checkout webhooks carry no `id`; `token` is stable across create/update
     // and is what orders reference (checkout_token). Older payloads: token or id.
     externalId: pick(p, 'checkout id', ['token', 'id']),
+    displayName: str(p.name)?.slice(0, 64) ?? null,
     status: p.completed_at ? 'completed' : 'open',
     customer,
     email: lower(p.email) ?? customer?.email ?? null,
@@ -314,6 +317,7 @@ export function normalizeGeneric(e: GenericWebhookEvent): {
     checkout: {
       source: 'generic',
       externalId: e.data.checkout_id,
+      displayName: null,
       status: e.type === 'abandoned_checkout' ? 'abandoned' : 'payment_declined',
       customer,
       email: customer.email,

@@ -71,6 +71,13 @@ describe('Recovery', () => {
     expect(nav.params.get('p')).toBeNull();
   });
 
+  it("rows show Shopify's checkout number, never the internal token", async () => {
+    mockApi([['/journeys?', list()]]);
+    renderInShell(<RecoveryPage />);
+    expect((await screen.findAllByText(/#101081/)).length).toBeGreaterThan(0);
+    expect(document.body.textContent).not.toContain('c1f0a9e2b7d64e3f9a1b2c3d4e5f6a7b');
+  });
+
   it('next step is in the shopper zone, held to 9:00 AM their time at night', async () => {
     mockApi([['/journeys?', list()]]);
     renderInShell(<RecoveryPage />);

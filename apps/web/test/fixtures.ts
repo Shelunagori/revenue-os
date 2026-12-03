@@ -12,7 +12,8 @@ export function journey(over: Partial<JourneySummary> = {}): JourneySummary {
     startedAt: '2026-12-02T17:32:00Z',
     expiresAt: '2026-12-05T17:32:00Z',
     checkout: {
-      externalId: '101081',
+      externalId: 'c1f0a9e2b7d64e3f9a1b2c3d4e5f6a7b',
+      number: '101081',
       source: 'shopify',
       totalMinor: 1630,
       currency: 'USD',

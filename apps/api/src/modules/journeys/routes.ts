@@ -20,6 +20,7 @@ import {
 } from '@revenue-os/shared';
 import { withContext, type Db, type Tx } from '../../db/client.js';
 import { shoppersByJourney } from './shopper.js';
+import { checkoutNumber } from './checkout-number.js';
 import { listJourneyIds, STAGE } from './list.js';
 import { audit } from '../../lib/audit.js';
 import { AppError, parse } from '../../lib/errors.js';
@@ -59,6 +60,7 @@ async function summaries(
       'j.started_at',
       'j.expires_at',
       'c.external_id',
+      'c.display_name',
       'c.source',
       'c.total_minor',
       'c.currency',
@@ -101,6 +103,7 @@ async function summaries(
     expiresAt: iso(r.expires_at)!,
     checkout: {
       externalId: r.external_id,
+      number: checkoutNumber(r.display_name, r.external_id),
       source: r.source,
       totalMinor: r.total_minor === null ? null : Number(r.total_minor),
       currency: r.currency,

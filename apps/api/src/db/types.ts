@@ -253,6 +253,7 @@ export interface CheckoutsTable {
   total_minor: string | null;
   line_items: unknown;
   recovery_url: string | null;
+  display_name: ColumnType<string | null, string | null | undefined, string | null>;
   source_created_at: Timestamp | null;
   created_at: Timestamp;
 }

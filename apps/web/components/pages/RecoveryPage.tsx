@@ -125,7 +125,7 @@ export function RecoveryPage() {
           <Avatar name={j.shopper.firstName} />
           <Cell.Primary
             title={j.shopper.firstName ?? 'Shopper'}
-            sub={`#${j.checkout.externalId} · ${plural(j.shopper.itemCount, 'item')}`}
+            sub={`#${j.checkout.number} · ${plural(j.shopper.itemCount, 'item')}`}
           />
         </span>
       ),
@@ -179,7 +179,7 @@ export function RecoveryPage() {
     downloadCsv(`recovery-${url.range}.csv`, [
       ['checkout', 'shopper', 'items', 'cart', 'currency', 'status', 'next_step', 'started'],
       ...all.items.map((j) => [
-        j.checkout.externalId,
+        j.checkout.number,
         j.shopper.firstName,
         j.shopper.itemCount,
         (j.checkout.totalMinor ?? 0) / 100,
@@ -286,7 +286,7 @@ export function RecoveryPage() {
                 <RowCard
                   lead={<Avatar name={j.shopper.firstName} />}
                   title={j.shopper.firstName ?? 'Shopper'}
-                  sub={`#${j.checkout.externalId} · ${plural(j.shopper.itemCount, 'item')}`}
+                  sub={`#${j.checkout.number} · ${plural(j.shopper.itemCount, 'item')}`}
                   value={money(j.checkout.totalMinor, j.checkout.currency)}
                   badge={<Badge tone={t}>{l}</Badge>}
                   meta={nextStepText(j)}
@@ -409,7 +409,7 @@ export function JourneyDrawer({
       }
       description={
         j
-          ? `Checkout #${j.checkout.externalId}${tz ? ` · ${shopperTime(new Date().toISOString(), tz, false).replace(' their time', '')} their time now` : ''}`
+          ? `Checkout #${j.checkout.number}${tz ? ` · ${shopperTime(new Date().toISOString(), tz, false).replace(' their time', '')} their time now` : ''}`
           : undefined
       }
       footer={

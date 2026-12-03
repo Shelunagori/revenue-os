@@ -42,14 +42,15 @@ export async function upsertCheckout(
 ): Promise<{ id: string; status: string }> {
   const customerId = c.customer ? await upsertCustomer(tx, tenantId, c.source, c.customer) : null;
   await sql`
-    INSERT INTO checkouts (tenant_id, source, external_id, customer_id, status, email, phone_e164, country_code,
+    INSERT INTO checkouts (tenant_id, source, external_id, display_name, customer_id, status, email, phone_e164, country_code,
                            province_code, currency, total_minor, line_items, recovery_url, decline_reason,
                            source_created_at, source_updated_at, completed_at)
-    VALUES (${tenantId}, ${c.source}, ${c.externalId}, ${customerId}, ${c.status}, ${c.email}, ${c.phoneE164},
+    VALUES (${tenantId}, ${c.source}, ${c.externalId}, ${c.displayName}, ${customerId}, ${c.status}, ${c.email}, ${c.phoneE164},
             ${c.countryCode}, ${c.provinceCode}, ${c.currency}, ${c.totalMinor}, ${JSON.stringify(c.lineItems)}::jsonb, ${c.recoveryUrl},
             ${c.declineReason}, ${c.sourceCreatedAt}, ${c.sourceUpdatedAt}, ${c.completedAt})
     ON CONFLICT (tenant_id, source, external_id) DO UPDATE SET
       customer_id       = COALESCE(EXCLUDED.customer_id, checkouts.customer_id),
+      display_name      = COALESCE(EXCLUDED.display_name, checkouts.display_name),
       status            = CASE WHEN checkouts.status = 'completed' THEN 'completed' ELSE EXCLUDED.status END,
       email             = COALESCE(EXCLUDED.email, checkouts.email),
       phone_e164        = COALESCE(EXCLUDED.phone_e164, checkouts.phone_e164),

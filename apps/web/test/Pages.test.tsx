@@ -25,7 +25,8 @@ const shopper = {
 describe('Conversations', () => {
   const convo = {
     id: '11111111-1111-4111-8111-111111111111',
-    checkoutExternalId: '101074',
+    checkoutExternalId: 'f00dfeedc0ffee000000000000000001',
+    checkoutNumber: '101074',
     shopper,
     channels: ['sms', 'call'],
     lastAt: new Date().toISOString(),
@@ -77,6 +78,8 @@ describe('Conversations', () => {
     expect(await screen.findByText('Hi Emma, your saddle is waiting.')).toBeTruthy();
     expect(screen.getByText(/automated assistant/)).toBeTruthy();
     expect(screen.getAllByText('Talked').length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/#101074/).length).toBeGreaterThan(0);
+    expect(document.body.textContent).not.toContain('f00dfeedc0ffee000000000000000001');
   });
   it('a conversation with nothing yet has no outcome chip (no "No reply yet")', async () => {
     mockApi([

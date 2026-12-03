@@ -12,6 +12,7 @@ import {
 import { withContext, type Db, type Tx } from '../../db/client.js';
 import { AppError, parse } from '../../lib/errors.js';
 import { decodeCursor, effectiveDir, keysetWhere, pageFrom } from '../../lib/paging.js';
+import { checkoutNumber } from '../journeys/checkout-number.js';
 import { shoppersByJourney } from '../journeys/shopper.js';
 
 /**
@@ -48,7 +49,9 @@ function base(q: Q, now: Date) {
   if (q.outcome) where.push(sql`(${OUTCOME}) = ${q.outcome}`);
   if (q.q) {
     const like = `%${q.q.replace(/[\\%_]/g, (m: string) => `\\${m}`)}%`;
-    where.push(sql`(c.external_id ILIKE ${like} OR cu.first_name ILIKE ${like})`);
+    where.push(
+      sql`(c.external_id ILIKE ${like} OR c.display_name ILIKE ${like} OR cu.first_name ILIKE ${like})`,
+    );
   }
   return where;
 }
@@ -68,6 +71,7 @@ type Row = {
   id: string;
   s: string;
   external_id: string;
+  display_name: string | null;
   last_at: Date;
   texts: number;
   calls: number;
@@ -85,6 +89,7 @@ async function summarize(tx: Tx, rows: Row[]): Promise<ConversationSummary[]> {
   return rows.map((r) => ({
     id: r.id,
     checkoutExternalId: r.external_id,
+    checkoutNumber: checkoutNumber(r.display_name, r.external_id),
     shopper: shopper(r.id),
     channels: [
       ...(r.texts > 0 ? (['sms'] as const) : []),
@@ -102,7 +107,7 @@ async function summarize(tx: Tx, rows: Row[]): Promise<ConversationSummary[]> {
   }));
 }
 
-const SELECT = sql`j.id, ${LAST}::text AS s, c.external_id, a.last_at, a.texts, a.calls, ${OUTCOME} AS outcome,
+const SELECT = sql`j.id, ${LAST}::text AS s, c.external_id, c.display_name, a.last_at, a.texts, a.calls, ${OUTCOME} AS outcome,
   l.kind AS last_kind, l.body AS last_body, l.outcome AS last_outcome`;
 const LAST_ITEM = sql`LEFT JOIN LATERAL (
     SELECT kind, body, outcome FROM (
