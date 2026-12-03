@@ -468,4 +468,33 @@ describe('stale call sweeper (lost Twilio callback)', () => {
     );
     expect(await sweepStaleCalls(testDb(), T('2026-12-02T13:00:00Z'))).toBe(0);
   });
+
+  it('repeated simulator presses (answer, hangup) do not add duplicate turns, events or messages', async () => {
+    await journeyAtCallStep();
+    await runJourneys(queue, T('2026-12-01T12:01:00Z'));
+    const c = await call();
+    const press = (path: string, payload?: unknown) =>
+      app.inject({
+        method: 'POST',
+        url: `/api/v1/simulator/calls/${c.id}/${path}`,
+        headers: auth(),
+        ...(payload ? { payload } : {}),
+      });
+    const counts = async () =>
+      (
+        await ownerQuery(`SELECT
+          (SELECT count(*)::int FROM call_turns) AS turns,
+          (SELECT count(*)::int FROM journey_events) AS events,
+          (SELECT count(*)::int FROM outbound_messages) AS msgs`)
+      ).rows[0];
+    await press('answer', { answeredBy: 'human' });
+    const afterAnswer = await counts();
+    await press('answer', { answeredBy: 'human' });
+    expect(await counts()).toEqual(afterAnswer);
+    await press('hangup');
+    const afterHangup = await counts();
+    await press('hangup');
+    await press('say', { text: 'yes please send it' }); // after hangup: nothing happens
+    expect(await counts()).toEqual(afterHangup);
+  });
 });
