@@ -1,4 +1,5 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import type { IncrementalityReport } from '@revenue-os/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClosersPage } from '../components/pages/ClosersPage';
 import { ConversationsPage } from '../components/pages/ConversationsPage';
@@ -296,15 +297,25 @@ describe('Lift is always the last 30 days', () => {
     expect(screen.getByText('+18 pts')).toBeTruthy();
   });
   it('Incrementality defaults to 30 days when the URL has no range', async () => {
-    const rep = {
-      treated: { journeys: 100, converted: 30, rate: 0.3 },
-      holdout: { journeys: 20, converted: 2, rate: 0.1 },
-      lift: { absolute: 0.2, relative: 2, ci95: [0.05, 0.35] },
+    // typed with the shared contract, so a shape change fails typecheck, not at render
+    const rep: IncrementalityReport = {
+      from: '2026-04-01T00:00:00.000Z',
+      to: '2026-05-01T00:00:00.000Z',
+      method: 'holdout',
+      treated: { journeys: 100, converted: 30, rate: 0.3, ci95: [0.22, 0.39] },
+      holdout: { journeys: 20, converted: 2, rate: 0.1, ci95: [0.03, 0.3] },
+      lift: { absolute: 0.2, relative: 2, ci95: [0.05, 0.35], pValue: 0.01 },
+      revenue: {
+        currency: 'USD',
+        treatedPerJourneyMinor: 2000,
+        holdoutPerJourneyMinor: 1000,
+        incrementalMinor: 100000,
+        feesBilledMinor: 15000,
+        unconvertedOrders: 0,
+      },
       significant: true,
       insufficientData: false,
-      incrementalRevenueMinor: 100000,
-      feesMinor: 15000,
-      currency: 'USD',
+      excludedOpenWindows: 0,
     };
     const { calls } = mockApi([
       ['/reports/incrementality/series', { points: [] }],
@@ -319,6 +330,8 @@ describe('Lift is always the last 30 days', () => {
       (Date.parse(u.searchParams.get('to')!) - Date.parse(u.searchParams.get('from')!)) /
       86_400_000;
     expect(Math.round(days)).toBe(30);
+    // the report renders (the mock follows the shared contract)
+    expect(await screen.findByText(/\$1,000 in\s+extra sales/)).toBeTruthy();
   });
 });
 
