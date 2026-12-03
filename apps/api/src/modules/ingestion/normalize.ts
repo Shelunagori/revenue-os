@@ -57,11 +57,29 @@ type Json = Record<string, unknown>;
 const str = (v: unknown): string | null =>
   v === null || v === undefined || v === '' ? null : String(v);
 const lower = (v: unknown) => str(v)?.toLowerCase() ?? null;
-function required(v: unknown, name: string): string {
-  const s = str(v);
-  if (!s) throw new Error(`missing required field: ${name}`);
-  return s;
+/**
+ * First non-empty of `fields` on `obj`. The error names what we were looking for and
+ * where, e.g. "missing required field: checkout id (looked for: token, id)".
+ */
+function pick(obj: Json, label: string, fields: string[]): string {
+  for (const f of fields) {
+    const s = str(obj[f]);
+    if (s) return s;
+  }
+  throw new Error(`missing required field: ${label} (looked for: ${fields.join(', ')})`);
 }
+const optional = (obj: Json, fields: string[]): string | null => {
+  for (const f of fields) {
+    const s = str(obj[f]);
+    if (s) return s;
+  }
+  return null;
+};
+/** shipping_address arrives as [] when protected customer data is not granted. */
+const address = (p: Json): Json => {
+  const a = p.shipping_address ?? p.billing_address;
+  return a && typeof a === 'object' && !Array.isArray(a) ? (a as Json) : {};
+};
 
 function shopifyCustomer(p: Json, country: string | null): NormalizedCustomer | null {
   const c = p.customer as Json | undefined;
@@ -107,22 +125,29 @@ function shopifyConsents(p: Json, phone: string | null, country: string | null):
   }
   const updatedAt = str(p.updated_at);
   const checkoutSmsPhone = normalizePhone(str(p.sms_marketing_phone), country);
-  if (p.buyer_accepts_sms === true && checkoutSmsPhone && updatedAt) {
+  // 2026-10 name: buyer_accepts_sms_marketing (older: buyer_accepts_sms)
+  const accepted = p.buyer_accepts_sms_marketing === true || p.buyer_accepts_sms === true;
+  if (accepted && checkoutSmsPhone && updatedAt) {
     out.push({
       phone: checkoutSmsPhone,
       channel: 'sms',
       action: 'granted',
       source: 'shopify_sms_marketing',
       occurredAt: updatedAt,
-      evidence: { field: 'buyer_accepts_sms' },
+      evidence: {
+        field:
+          p.buyer_accepts_sms_marketing === true
+            ? 'buyer_accepts_sms_marketing'
+            : 'buyer_accepts_sms',
+      },
     });
   }
   return out;
 }
 
 export function normalizeShopifyCheckout(p: Json): NormalizedCheckout {
-  const currency = required(p.presentment_currency ?? p.currency, 'currency').toUpperCase();
-  const ship = (p.shipping_address ?? p.billing_address ?? {}) as Json;
+  const currency = pick(p, 'currency', ['presentment_currency', 'currency']).toUpperCase();
+  const ship = address(p);
   const country = str(ship.country_code)?.toUpperCase() ?? null;
   const customer = shopifyCustomer(p, country);
   const phone =
@@ -132,7 +157,9 @@ export function normalizeShopifyCheckout(p: Json): NormalizedCheckout {
   const items = Array.isArray(p.line_items) ? (p.line_items as Json[]) : [];
   return {
     source: 'shopify',
-    externalId: required(p.id, 'id'),
+    // 2026-10 checkout webhooks carry no `id`; `token` is stable across create/update
+    // and is what orders reference (checkout_token). Older payloads: token or id.
+    externalId: pick(p, 'checkout id', ['token', 'id']),
     status: p.completed_at ? 'completed' : 'open',
     customer,
     email: lower(p.email) ?? customer?.email ?? null,
@@ -141,7 +168,7 @@ export function normalizeShopifyCheckout(p: Json): NormalizedCheckout {
     provinceCode: str(ship.province_code)?.toUpperCase() ?? null,
     consents: shopifyConsents(p, phone, country),
     currency,
-    totalMinor: toMinorUnits(required(p.total_price, 'total_price'), currency),
+    totalMinor: toMinorUnits(pick(p, 'total', ['total_price']), currency),
     lineItems: items.map((li) => ({
       title: String(li.title ?? ''),
       quantity: Number(li.quantity ?? 1),
@@ -151,14 +178,14 @@ export function normalizeShopifyCheckout(p: Json): NormalizedCheckout {
     recoveryUrl: str(p.abandoned_checkout_url),
     declineReason: null,
     sourceCreatedAt: str(p.created_at),
-    sourceUpdatedAt: required(p.updated_at ?? p.created_at, 'updated_at'),
+    sourceUpdatedAt: pick(p, 'updated at', ['updated_at', 'created_at']),
     completedAt: str(p.completed_at),
   };
 }
 
 export function normalizeShopifyOrder(p: Json): NormalizedOrder {
-  const currency = required(p.presentment_currency ?? p.currency, 'currency').toUpperCase();
-  const ship = (p.shipping_address ?? p.billing_address ?? {}) as Json;
+  const currency = pick(p, 'currency', ['presentment_currency', 'currency']).toUpperCase();
+  const ship = address(p);
   const country = str(ship.country_code)?.toUpperCase() ?? null;
   const customer = shopifyCustomer(p, country);
   const phone = normalizePhone(str(p.phone), country) ?? customer?.phoneE164 ?? null;
@@ -167,18 +194,19 @@ export function normalizeShopifyOrder(p: Json): NormalizedOrder {
     : [];
   return {
     source: 'shopify',
-    externalId: required(p.id, 'id'),
-    checkoutExternalId: str(p.checkout_id),
+    externalId: pick(p, 'order id', ['id']),
+    // same key as the checkout's externalId (token first)
+    checkoutExternalId: optional(p, ['checkout_token', 'checkout_id']),
     customer,
     email: lower(p.email) ?? customer?.email ?? null,
     phoneE164: phone,
     currency,
-    totalMinor: toMinorUnits(required(p.total_price, 'total_price'), currency),
+    totalMinor: toMinorUnits(pick(p, 'total', ['total_price']), currency),
     financialStatus: str(p.financial_status),
     discountCodes: codes.map((c) => c.toUpperCase()),
     consents: shopifyConsents(p, phone, country),
     sourceCreatedAt: str(p.created_at),
-    sourceUpdatedAt: required(p.updated_at ?? p.created_at, 'updated_at'),
+    sourceUpdatedAt: pick(p, 'updated at', ['updated_at', 'created_at']),
   };
 }
 
@@ -230,18 +258,18 @@ export function normalizeShopifyRefund(p: Json): NormalizedRefund | null {
   const txs = Array.isArray(p.transactions) ? (p.transactions as Json[]) : [];
   const ok = txs.filter((t) => t.kind === 'refund' && t.status === 'success');
   if (!ok.length) return null;
-  const currency = required(ok[0]!.currency, 'currency').toUpperCase();
+  const currency = pick(ok[0]!, 'refund currency', ['currency']).toUpperCase();
   const amountMinor = ok.reduce(
-    (sum, t) => sum + toMinorUnits(required(t.amount, 'amount'), currency),
+    (sum, t) => sum + toMinorUnits(pick(t, 'refund amount', ['amount']), currency),
     0,
   );
   return {
     source: 'shopify',
-    externalId: required(p.id, 'id'),
-    orderExternalId: required(p.order_id, 'order_id'),
+    externalId: pick(p, 'refund id', ['id']),
+    orderExternalId: pick(p, 'refund order id', ['order_id']),
     amountMinor,
     currency,
-    refundedAt: required(p.created_at ?? p.processed_at, 'created_at'),
+    refundedAt: pick(p, 'refunded at', ['created_at', 'processed_at']),
   };
 }
 

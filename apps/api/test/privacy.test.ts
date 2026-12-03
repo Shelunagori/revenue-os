@@ -39,6 +39,7 @@ beforeEach(async () => {
     'checkouts/create',
     checkout({
       id: 2002,
+      token: 'tok_2002',
       email: 'bob@example.com',
       customer: { id: 502, email: 'bob@example.com', phone: '+12025550123' },
     }),
@@ -103,9 +104,10 @@ describe('Shopify mandatory privacy webhooks', () => {
       ).rowCount,
     ).toBe(0);
     const c = (
-      await ownerQuery(`SELECT * FROM checkouts WHERE tenant_id = $1 AND external_id = '1001'`, [
-        tenantId,
-      ])
+      await ownerQuery(
+        `SELECT * FROM checkouts WHERE tenant_id = $1 AND external_id = 'tok_1001'`,
+        [tenantId],
+      )
     ).rows[0];
     expect(c).toMatchObject({
       email: null,
@@ -123,7 +125,8 @@ describe('Shopify mandatory privacy webhooks', () => {
     expect(leaks.rowCount).toBe(0);
     // Bob untouched, other tenant untouched.
     expect(
-      (await ownerQuery(`SELECT email FROM checkouts WHERE external_id = '2002'`)).rows[0].email,
+      (await ownerQuery(`SELECT email FROM checkouts WHERE external_id = 'tok_2002'`)).rows[0]
+        .email,
     ).toBe('bob@example.com');
     expect(
       (await ownerQuery(`SELECT email FROM checkouts WHERE tenant_id = $1`, [otherTenant])).rows[0]
@@ -197,12 +200,13 @@ describe('Shopify mandatory privacy webhooks', () => {
     });
     await drain(queue);
     expect(
-      (await ownerQuery(`SELECT email FROM checkouts WHERE external_id = '2002'`)).rows[0].email,
+      (await ownerQuery(`SELECT email FROM checkouts WHERE external_id = 'tok_2002'`)).rows[0]
+        .email,
     ).toBeNull();
     expect(
       (
         await ownerQuery(
-          `SELECT email FROM checkouts WHERE tenant_id = $1 AND external_id = '1001'`,
+          `SELECT email FROM checkouts WHERE tenant_id = $1 AND external_id = 'tok_1001'`,
           [tenantId],
         )
       ).rows[0].email,

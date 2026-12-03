@@ -131,7 +131,7 @@ describe('Shopify normalization', () => {
     await drain(queue);
     const [c] = (await checkouts()).rows;
     expect(c).toMatchObject({
-      external_id: '1001',
+      external_id: 'tok_1001',
       status: 'open',
       email: 'jane@example.com',
       phone_e164: '+4915112345678',
@@ -167,7 +167,11 @@ describe('Shopify normalization', () => {
     await shopifyWebhook(app, 'orders/create', order());
     await drain(queue);
     let [c] = (await checkouts()).rows;
-    expect(c).toMatchObject({ external_id: '1001', status: 'completed', source_updated_at: null });
+    expect(c).toMatchObject({
+      external_id: 'tok_1001',
+      status: 'completed',
+      source_updated_at: null,
+    });
     await shopifyWebhook(app, 'checkouts/update', checkout());
     await drain(queue);
     [c] = (await checkouts()).rows;
@@ -178,7 +182,7 @@ describe('Shopify normalization', () => {
     });
     expect((await orders()).rows[0]).toMatchObject({
       external_id: '9001',
-      checkout_external_id: '1001',
+      checkout_external_id: 'tok_1001',
       total_minor: '4999',
     });
   });
@@ -247,7 +251,7 @@ describe('Shopify normalization', () => {
       'jane@example.com',
       '+4915112345678',
       '2000',
-      '1001',
+      'tok_1001',
     ]);
   });
 

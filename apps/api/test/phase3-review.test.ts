@@ -373,6 +373,7 @@ describe('3. redaction deletes PII everywhere, keeps a peppered hash for opt-out
       'checkouts/create',
       smsConsentCheckout('2026-12-01T09:59:00Z', {
         id: 1002,
+        token: 'tok_1002',
         created_at: '2026-12-01T14:00:00Z',
         updated_at: '2026-12-01T14:00:00Z',
       }),
@@ -407,6 +408,7 @@ describe('3. redaction deletes PII everywhere, keeps a peppered hash for opt-out
       'checkouts/create',
       smsConsentCheckout('2026-12-01T13:59:00Z', {
         id: 1003,
+        token: 'tok_1003',
         created_at: '2026-12-01T14:00:00Z',
         updated_at: '2026-12-01T14:00:00Z',
       }),
