@@ -1,7 +1,7 @@
 import { sql } from 'kysely';
 import { GenericWebhookEvent } from '@revenue-os/shared';
 import { withContext, type Db, type Tx } from '../../db/client.js';
-import { maskEmail, maskPhone } from '../../lib/pii.js';
+import { scrubText } from '../../lib/pii.js';
 import {
   normalizeGeneric,
   normalizeShopifyCheckout,
@@ -127,10 +127,7 @@ async function handleGeneric(tx: Tx, tenantId: string, p: unknown, now: Date): P
 /** Error text is stored + shown in the API: strip anything that looks like PII. */
 export function safeError(e: unknown): string {
   const msg = e instanceof Error ? e.message : String(e);
-  return msg
-    .replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, (m) => maskEmail(m))
-    .replace(/\+?\d[\d\s()-]{7,}\d/g, (m) => maskPhone(m.replace(/[\s()-]/g, '')))
-    .slice(0, 500);
+  return scrubText(msg).slice(0, 500);
 }
 
 /**

@@ -167,6 +167,22 @@ describe('agent', () => {
     expect(llm.prompts).toHaveLength(0);
   });
 
+  it('LLM prompt never contains a phone or email, from the context, the history or this turn', async () => {
+    const llm = new FakeLlm([JSON.stringify({ reply: 'Thanks, noted.', action: 'continue' })]);
+    const history = [
+      { speaker: 'agent' as const, text: 'Do you have a moment?' },
+      { speaker: 'customer' as const, text: 'call me on +49 151 1234 5678 instead' },
+    ];
+    await decideTurn(llm, ctx, history, 'or write to jane.doe@example.com, or 0151-12345678');
+    expect(llm.prompts).toHaveLength(1);
+    const sent = JSON.stringify(llm.prompts[0]);
+    expect(sent).not.toMatch(/jane\.doe@example\.com/);
+    expect(sent.replace(/\D/g, '')).not.toContain('1511234');
+    expect(sent.replace(/\D/g, '')).not.toContain('15112345678');
+    // the context type carries no contact fields at all
+    expect(Object.keys(ctx).join(',')).not.toMatch(/phone|email/i);
+  });
+
   it('invalid output: one retry, then a safe fallback (send link, end)', async () => {
     const llm = new FakeLlm(['not json', '{"reply":"x","action":"teleport"}']);
     const d = await decideTurn(llm, ctx, [], 'hmm');

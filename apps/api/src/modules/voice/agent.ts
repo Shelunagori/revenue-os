@@ -1,6 +1,12 @@
 import { z } from 'zod';
 import type { LlmProvider } from '../llm/providers.js';
-import { CARD_MASK, detectSpokenIntent, maskCardNumbers, sanitizeReply } from './guardrails.js';
+import {
+  CARD_MASK,
+  detectSpokenIntent,
+  maskCardNumbers,
+  maskContactDetails,
+  sanitizeReply,
+} from './guardrails.js';
 
 export const AgentAction = z.enum([
   'continue',
@@ -136,9 +142,10 @@ export async function decideTurn(
       .filter((t) => t.speaker !== 'system')
       .map((t) => ({
         role: t.speaker === 'agent' ? ('assistant' as const) : ('user' as const),
-        content: t.text,
+        // history is stored transcript text: mask cards and contact details again
+        content: maskContactDetails(maskCardNumbers(t.text)),
       })),
-    { role: 'user' as const, content: masked },
+    { role: 'user' as const, content: maskContactDetails(masked) },
   ];
   for (let attempt = 0; attempt < 2; attempt++) {
     let raw: string;

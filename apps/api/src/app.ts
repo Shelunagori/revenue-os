@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { DestinationStream } from 'pino';
+import pino, { type DestinationStream } from 'pino';
 import Fastify, { type FastifyInstance } from 'fastify';
 import cookie from '@fastify/cookie';
 import cors from '@fastify/cors';
@@ -14,7 +14,7 @@ import { AuthService } from './modules/auth/service.js';
 import { TokenService } from './modules/auth/tokens.js';
 import { healthRoutes } from './modules/health/routes.js';
 import { operatorRoutes, platformRoutes } from './modules/platform/routes.js';
-import { maskPhonesInText, maskPiiDeep } from './lib/pii.js';
+import { maskPhonesInText, maskPiiDeep, scrubText } from './lib/pii.js';
 import { sweepStuckEvents } from './modules/ingestion/inbox.js';
 import { processEvent } from './modules/ingestion/processor.js';
 import { ingestionApiRoutes, webhookRoutes } from './modules/ingestion/routes.js';
@@ -61,6 +61,11 @@ export async function buildApp(env: Env, deps: AppDeps = {}): Promise<FastifyIns
       log: (obj: Record<string, unknown>) => maskPiiDeep(obj) as Record<string, unknown>,
     },
     serializers: {
+      // error messages and stacks can carry customer data or credentials
+      err: (err: Error) => {
+        const o = pino.stdSerializers.err(err);
+        return { ...o, message: scrubText(o.message ?? ''), stack: scrubText(o.stack ?? '') };
+      },
       // keep method/url/ids, but never a phone number from a query string
       req: (req: { method?: string; url?: string; id?: string }) => ({
         method: req.method,

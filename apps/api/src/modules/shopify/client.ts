@@ -1,3 +1,4 @@
+import { scrubText } from '../../lib/pii.js';
 /** Port for the Shopify calls we make; faked in tests. */
 /** Offline access token; expiring tokens carry a rotating refresh token (Shopify, 2026-12+). */
 export interface ShopifyTokens {
@@ -65,7 +66,7 @@ export interface WebhookTopicResult {
 
 /** Shopify error text for storage/logs: tokens redacted, at most ~500 chars. */
 export function safeShopifyError(text: string): string {
-  const clean = text.replace(/\b(shp(at|ss|ca|pa)_|shpua_)[A-Za-z0-9]+/g, '[redacted]');
+  const clean = scrubText(text);
   return clean.length > 500 ? `${clean.slice(0, 500)}…` : clean;
 }
 

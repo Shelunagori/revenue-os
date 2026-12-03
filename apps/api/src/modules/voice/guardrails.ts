@@ -36,3 +36,13 @@ export function sanitizeReply(reply: string, discountPercent: number): string | 
   if (r.length > MAX_REPLY_CHARS) r = `${r.slice(0, MAX_REPLY_CHARS - 1).replace(/\s+\S*$/, '')}…`;
   return r.length ? r : null;
 }
+
+const EMAIL_SPOKEN = /[\w.+-]+@[\w-]+\.[\w.-]+/g;
+const PHONE_SPOKEN = /\+?\d[\d\s().-]{7,}\d/g;
+
+/** The model never needs contact details: replace emails and phone-like digit runs. */
+export function maskContactDetails(text: string): string {
+  return text
+    .replace(EMAIL_SPOKEN, '[email]')
+    .replace(PHONE_SPOKEN, (m) => (m.replace(/\D/g, '').length >= 7 ? '[phone]' : m));
+}

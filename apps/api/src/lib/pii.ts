@@ -50,3 +50,20 @@ export function maskPhonesInText(text: string): string {
     return digits.length >= 9 ? `${digits.slice(0, 2)}*******${digits.slice(-3)}` : m;
   });
 }
+
+const EMAIL_IN_TEXT = /[\w.+-]+@[\w-]+\.[\w.-]+/g;
+const PHONE_IN_TEXT = /\+?\d[\d\s()-]{7,}\d/g;
+const SECRET_IN_TEXT = [
+  /\b(shp(at|ss|ca|pa)_|shpua_)[A-Za-z0-9]+/g, // Shopify tokens
+  /\bBearer\s+[\w.~+/=-]+/gi, // auth headers copied into messages
+  /\beyJ[\w-]+\.[\w-]+\.[\w-]+/g, // JWTs
+];
+
+/** Free text (error messages, stacks) with emails, phones and credentials masked. */
+export function scrubText(text: string): string {
+  let out = text;
+  for (const re of SECRET_IN_TEXT) out = out.replace(re, '[redacted]');
+  return out
+    .replace(EMAIL_IN_TEXT, (m) => maskEmail(m))
+    .replace(PHONE_IN_TEXT, (m) => maskPhone(m.replace(/[\s()-]/g, '')));
+}
