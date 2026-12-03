@@ -193,7 +193,9 @@ export class FakeShopifyClient implements ShopifyClient {
   async exchangeCode() {
     return { accessToken: 'shpat_fake', scope: 'read_orders,read_customers,write_discounts' };
   }
-  async registerWebhooks() {}
+  async registerWebhooks(_s: string, _t: string, _u: string, topics: string[]) {
+    return topics.map((topic) => ({ topic, ok: true, error: null }));
+  }
   async createDiscountCode(
     shop: string,
     _token: string,

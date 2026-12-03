@@ -56,17 +56,39 @@ export function IntegrationsPage({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const connect = async (e: FormEvent) => {
-    e.preventDefault();
+  const startInstall = async (domain: string) => {
     setError(null);
     try {
       const r = await api<ShopifyInstallResponse>('/integrations/shopify/install', {
         method: 'POST',
-        body: JSON.stringify({ shop: shop.trim() }),
+        body: JSON.stringify({ shop: domain.trim() }),
       });
       navigate(r.authorizeUrl);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not start Shopify install');
+    }
+  };
+  const connect = (e: FormEvent) => {
+    e.preventDefault();
+    void startInstall(shop);
+  };
+  const [retrying, setRetrying] = useState(false);
+  const retryWebhooks = async (domain: string) => {
+    setError(null);
+    setRetrying(true);
+    try {
+      const r = await api<{ ok: boolean }>('/integrations/shopify/webhooks/retry', {
+        method: 'POST',
+        body: JSON.stringify({ shop: domain }),
+      });
+      setNotice(
+        r.ok ? 'All webhooks are set up.' : 'Some webhooks still fail. See the errors below.',
+      );
+      await data.reload();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not retry webhook setup');
+    } finally {
+      setRetrying(false);
     }
   };
   const replay = async (id: string) => {
@@ -191,39 +213,88 @@ export function IntegrationsPage({
               {data.data.shopify.length === 0 ? (
                 <p className="text-fg-2">No store connected yet.</p>
               ) : (
-                <ul className="divide-y divide-border rounded-card border border-border">
-                  {data.data.shopify.map((s) => (
-                    <li
-                      key={s.shopDomain}
-                      className="flex items-center justify-between gap-3 px-4 py-3"
-                    >
-                      <span className="font-medium text-fg">{s.shopDomain}</span>
-                      {s.uninstalledAt ? (
-                        <Badge tone="grey">Uninstalled</Badge>
-                      ) : s.webhooksRegistered ? (
-                        <Badge tone="green">Connected</Badge>
-                      ) : (
-                        <Badge tone="amber">Webhooks pending</Badge>
-                      )}
-                    </li>
-                  ))}
+                <ul className="space-y-3">
+                  {data.data.shopify.map((s) => {
+                    const failed = s.webhookTopics.filter((t) => !t.ok);
+                    return (
+                      <li key={s.shopDomain} className="rounded-card border border-border">
+                        <div className="flex items-center justify-between gap-3 px-4 py-3">
+                          <span className="min-w-0 break-all font-medium text-fg">
+                            {s.shopDomain}
+                          </span>
+                          {s.uninstalledAt ? (
+                            <Badge tone="grey">Uninstalled</Badge>
+                          ) : s.webhooksRegistered ? (
+                            <Badge tone="green">Connected</Badge>
+                          ) : (
+                            <Badge tone="amber">
+                              {failed.length} of {s.webhookTopics.length} webhooks failing
+                            </Badge>
+                          )}
+                        </div>
+                        {!s.uninstalledAt && (
+                          <>
+                            <ul className="divide-y divide-border border-t border-border text-sm">
+                              {s.webhookTopics.map((t) => (
+                                <li key={t.topic} className="px-4 py-2">
+                                  <div className="flex items-center justify-between gap-3">
+                                    <span className="font-mono text-fg-2">{t.topic}</span>
+                                    {t.ok ? (
+                                      <Badge tone="green">Working</Badge>
+                                    ) : t.at ? (
+                                      <Badge tone="red">Failed</Badge>
+                                    ) : (
+                                      <Badge tone="grey">Not set up</Badge>
+                                    )}
+                                  </div>
+                                  {t.error && (
+                                    <p className="mt-1 break-words text-danger">{t.error}</p>
+                                  )}
+                                </li>
+                              ))}
+                            </ul>
+                            <div className="flex flex-wrap gap-2 border-t border-border px-4 py-3">
+                              {!s.webhooksRegistered && (
+                                <button
+                                  className="btn-primary"
+                                  disabled={isDemo || retrying}
+                                  onClick={() => retryWebhooks(s.shopDomain)}
+                                >
+                                  {retrying ? 'Retrying…' : 'Retry webhook setup'}
+                                </button>
+                              )}
+                              <button
+                                className="btn-secondary"
+                                disabled={isDemo}
+                                onClick={() => startInstall(s.shopDomain)}
+                              >
+                                Reconnect
+                              </button>
+                            </div>
+                          </>
+                        )}
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
-              <form onSubmit={connect} className="mt-4 flex gap-2">
-                <label className="sr-only" htmlFor="shop">
-                  Shop domain
-                </label>
-                <input
-                  id="shop"
-                  value={shop}
-                  onChange={(e) => setShop(e.target.value)}
-                  placeholder="your-store.myshopify.com"
-                  className="field flex-1"
-                />
-                <button className="btn-primary" disabled={isDemo}>
-                  Connect Shopify
-                </button>
-              </form>
+              {!data.data.shopify.some((s) => !s.uninstalledAt) && (
+                <form onSubmit={connect} className="mt-4 flex gap-2">
+                  <label className="sr-only" htmlFor="shop">
+                    Shop domain
+                  </label>
+                  <input
+                    id="shop"
+                    value={shop}
+                    onChange={(e) => setShop(e.target.value)}
+                    placeholder="your-store.myshopify.com"
+                    className="field flex-1"
+                  />
+                  <button className="btn-primary" disabled={isDemo}>
+                    Connect Shopify
+                  </button>
+                </form>
+              )}
               {isDemo && (
                 <p className="mt-2 text-sm text-fg-2">
                   Connecting is turned off in the demo store.

@@ -12,10 +12,12 @@ import { sql } from 'kysely';
 import { withContext, type Db } from '../../db/client.js';
 import type { Env } from '../../env.js';
 import { audit } from '../../lib/audit.js';
-import { encrypt } from '../../lib/crypto.js';
+import { decrypt, encrypt } from '../../lib/crypto.js';
+import { z } from 'zod';
 import { AppError, parse } from '../../lib/errors.js';
 import { verifyShopifyOAuthQuery } from '../ingestion/signatures.js';
-import { WEBHOOK_TOPICS, type ShopifyClient } from './client.js';
+import { safeShopifyError, WEBHOOK_TOPICS, type ShopifyClient } from './client.js';
+import { saveWebhookResults, type StoredTopics } from './webhooks.js';
 
 const STATE_COOKIE = 'shopify_oauth';
 const STATE_PATH = '/api/v1/integrations/shopify';
@@ -52,7 +54,13 @@ export async function integrationRoutes(
       withContext(db, ctx(req), async (tx) => {
         const shops = await tx
           .selectFrom('shopify_shops')
-          .select(['shop_domain', 'installed_at', 'uninstalled_at', 'webhooks_registered'])
+          .select([
+            'shop_domain',
+            'installed_at',
+            'uninstalled_at',
+            'webhooks_registered',
+            'webhook_topics',
+          ])
           .orderBy('installed_at', 'desc')
           .execute();
         const keys = await tx
@@ -66,6 +74,10 @@ export async function integrationRoutes(
             installedAt: new Date(s.installed_at).toISOString(),
             uninstalledAt: s.uninstalled_at ? new Date(s.uninstalled_at).toISOString() : null,
             webhooksRegistered: s.webhooks_registered,
+            webhookTopics: WEBHOOK_TOPICS.map((topic) => {
+              const t = (s.webhook_topics as StoredTopics)[topic];
+              return { topic, ok: t?.ok ?? false, error: t?.error ?? null, at: t?.at ?? null };
+            }),
           })),
           webhookKeys: keys.map((k) => ({
             keyId: k.id,
@@ -188,24 +200,63 @@ export async function integrationRoutes(
       ).catch(() => false);
       if (!ok) return fail('shop_taken');
 
-      try {
-        await shopify.registerWebhooks(
+      const results = await shopify
+        .registerWebhooks(
           shop,
           token.accessToken,
           `${env.WEBHOOK_BASE_URL}/webhooks/shopify`,
           WEBHOOK_TOPICS,
+        )
+        .catch((e: unknown) =>
+          WEBHOOK_TOPICS.map((topic) => ({
+            topic,
+            ok: false,
+            error: safeShopifyError(e instanceof Error ? e.message : String(e)),
+          })),
         );
-        await withContext(db, { tenantId: state.tenant_id, userId: state.user_id }, (tx) =>
-          tx
-            .updateTable('shopify_shops')
-            .set({ webhooks_registered: true })
-            .where('shop_domain', '=', shop)
-            .execute(),
-        );
-      } catch (e) {
-        req.log.error({ err: e }, 'shopify webhook registration failed; shop flagged');
-      }
+      await withContext(db, { tenantId: state.tenant_id, userId: state.user_id }, (tx) =>
+        saveWebhookResults(tx, shop, results, new Date(), req.log),
+      );
       return done('connected');
+    },
+  );
+
+  /** "Retry webhook setup": re-registers every topic for one of the tenant's shops. */
+  app.post(
+    '/shopify/webhooks/retry',
+    { preHandler: [app.requireRole('owner', 'admin'), app.denyDemo] },
+    async (req) => {
+      const { shop } = parse(z.object({ shop: z.string().max(255) }).strict(), req.body ?? {});
+      const row = await withContext(db, ctx(req), (tx) =>
+        tx
+          .selectFrom('shopify_shops')
+          .select(['access_token_enc'])
+          .where('shop_domain', '=', shop)
+          .where('uninstalled_at', 'is', null)
+          .executeTakeFirst(),
+      );
+      if (!row?.access_token_enc)
+        throw new AppError('NOT_FOUND', 'No connected shop with this domain');
+      // provider call outside any transaction
+      const results = await shopify!.registerWebhooks(
+        shop,
+        decrypt(row.access_token_enc, env.ENCRYPTION_KEY),
+        `${env.WEBHOOK_BASE_URL}/webhooks/shopify`,
+        WEBHOOK_TOPICS,
+      );
+      const allOk = await withContext(db, ctx(req), async (tx) => {
+        const ok = await saveWebhookResults(tx, shop, results, new Date(), req.log);
+        await audit(tx, {
+          tenantId: req.auth!.tenantId,
+          actorUserId: req.auth!.userId,
+          action: 'shopify.webhooks_retried',
+          target: `shop:${shop}`,
+          meta: { failed: results.filter((r) => !r.ok).map((r) => r.topic) },
+          ...meta(req),
+        });
+        return ok;
+      });
+      return { ok: allOk, topics: results };
     },
   );
 

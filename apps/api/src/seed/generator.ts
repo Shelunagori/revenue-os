@@ -15,6 +15,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import argon2 from 'argon2';
 import { sql } from 'kysely';
 import { withContext, type Db, type Tx } from '../db/client.js';
+import { WEBHOOK_TOPICS } from '../modules/shopify/client.js';
 import {
   candidateZones,
   isAllowedAt,
@@ -1642,6 +1643,14 @@ async function writeMerchant(db: Db, m: MerchantSpec, o: SeedOptions, rows: Rows
           access_token_enc: null,
           scopes: 'read_orders,write_orders,read_customers,write_discounts',
           webhooks_registered: true,
+          webhook_topics: JSON.stringify(
+            Object.fromEntries(
+              WEBHOOK_TOPICS.map((t) => [
+                t,
+                { ok: true, error: null, at: new Date(o.now.getTime() - 120 * DAY).toISOString() },
+              ]),
+            ),
+          ),
           installed_at: new Date(o.now.getTime() - 120 * DAY),
         })
         .execute();

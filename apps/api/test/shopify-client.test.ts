@@ -75,39 +75,61 @@ describe('HttpShopifyClient (contract)', () => {
         },
       },
     });
-    await new HttpShopifyClient('k', 's', 'v', fakeFetch([taken]).fn).registerWebhooks(
+    const bad = json({
+      data: {
+        webhookSubscriptionCreate: { userErrors: [{ field: ['topic'], message: 'Invalid topic' }] },
+      },
+    });
+    const r = await new HttpShopifyClient(
+      'k',
+      's',
+      'v',
+      fakeFetch([taken, bad]).fn,
+    ).registerWebhooks('a.myshopify.com', 't', 'u', ['ORDERS_PAID', 'X']);
+    expect(r).toEqual([
+      { topic: 'ORDERS_PAID', ok: true, error: null },
+      { topic: 'X', ok: false, error: 'Invalid topic (topic)' },
+    ]);
+  });
+
+  it("each topic is independent: a 403 keeps Shopify's body as the error, the rest still register", async () => {
+    const ok = () => json({ data: { webhookSubscriptionCreate: { userErrors: [] } } });
+    const f = fakeFetch([
+      json({ errors: 'Access denied for checkouts/create webhook topic.' }, 403),
+      new Error('socket hang up'),
+      json({ errors: [{ message: 'Throttled' }] }),
+      json({}, 500),
+      ok(),
+    ]);
+    const r = await new HttpShopifyClient('k', 's', 'v', f.fn).registerWebhooks(
+      'a.myshopify.com',
+      'shpat_secret',
+      'u',
+      ['CHECKOUTS_CREATE', 'A', 'B', 'C', 'ORDERS_PAID'],
+    );
+    expect(f.calls).toHaveLength(5);
+    expect(r[0]).toEqual({
+      topic: 'CHECKOUTS_CREATE',
+      ok: false,
+      error: 'HTTP 403: {"errors":"Access denied for checkouts/create webhook topic."}',
+    });
+    expect(r[1]).toMatchObject({ ok: false, error: expect.stringMatching(/socket hang up/) });
+    expect(r[2]).toMatchObject({ ok: false, error: expect.stringMatching(/Throttled/) });
+    expect(r[3]).toMatchObject({ ok: false, error: expect.stringMatching(/^HTTP 500/) });
+    expect(r[4]).toEqual({ topic: 'ORDERS_PAID', ok: true, error: null });
+    expect(JSON.stringify(r)).not.toContain('shpat_secret');
+  });
+
+  it('a huge error body is truncated and any token-looking string is redacted', async () => {
+    const f = fakeFetch([json({ errors: `bad shpat_abc123 ${'x'.repeat(2000)}` }, 403)]);
+    const [r] = await new HttpShopifyClient('k', 's', 'v', f.fn).registerWebhooks(
       'a.myshopify.com',
       't',
       'u',
-      ['ORDERS_PAID'],
+      ['A'],
     );
-    const bad = json({
-      data: { webhookSubscriptionCreate: { userErrors: [{ message: 'Invalid topic' }] } },
-    });
-    await expect(
-      new HttpShopifyClient('k', 's', 'v', fakeFetch([bad]).fn).registerWebhooks(
-        'a.myshopify.com',
-        't',
-        'u',
-        ['X'],
-      ),
-    ).rejects.toThrow(/rejected/);
-    await expect(
-      new HttpShopifyClient('k', 's', 'v', fakeFetch([json({ errors: [{}] })]).fn).registerWebhooks(
-        'a.myshopify.com',
-        't',
-        'u',
-        ['X'],
-      ),
-    ).rejects.toThrow(/rejected/);
-    await expect(
-      new HttpShopifyClient('k', 's', 'v', fakeFetch([json({}, 500)]).fn).registerWebhooks(
-        'a.myshopify.com',
-        't',
-        'u',
-        ['X'],
-      ),
-    ).rejects.toThrow(/500/);
+    expect(r!.error!.length).toBeLessThanOrEqual(520);
+    expect(r!.error).not.toContain('shpat_abc123');
   });
 
   it('creates a single-use, once-per-customer percentage discount via discountCodeBasicCreate', async () => {

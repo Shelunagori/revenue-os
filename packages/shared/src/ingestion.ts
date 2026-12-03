@@ -187,6 +187,14 @@ export const IntegrationsResponse = z.object({
       installedAt: z.string(),
       uninstalledAt: z.string().nullable(),
       webhooksRegistered: z.boolean(),
+      webhookTopics: z.array(
+        z.object({
+          topic: z.string(),
+          ok: z.boolean(),
+          error: z.string().nullable(),
+          at: z.string().nullable(),
+        }),
+      ),
     }),
   ),
   webhookKeys: z.array(

@@ -322,6 +322,7 @@ describe('Lift is always the last 30 days', () => {
 describe('Integrations', () => {
   const routes = (): Parameters<typeof mockApi>[0] => [
     ['/integrations/webhook-keys', { keyId: 'wk_1', secret: 'whsec_once' }],
+    ['/integrations/shopify/webhooks/retry', { ok: true }],
     [
       '/integrations/shopify/install',
       { authorizeUrl: 'https://acme.myshopify.com/admin/oauth/authorize?x=1' },
@@ -334,7 +335,16 @@ describe('Integrations', () => {
             shopDomain: 'brickell.myshopify.com',
             installedAt: '2026-11-01T00:00:00Z',
             uninstalledAt: null,
-            webhooksRegistered: true,
+            webhooksRegistered: false,
+            webhookTopics: [
+              {
+                topic: 'CHECKOUTS_CREATE',
+                ok: false,
+                error: 'HTTP 403: {"errors":"Access denied"}',
+                at: '2026-11-01T00:00:00Z',
+              },
+              { topic: 'ORDERS_PAID', ok: true, error: null, at: '2026-11-01T00:00:00Z' },
+            ],
           },
         ],
         webhookKeys: [],
@@ -368,8 +378,15 @@ describe('Integrations', () => {
     await waitFor(() =>
       expect(calls.some((c) => c.url === '/ingestion/events/e1/replay')).toBe(true),
     );
+    // connected: per-topic status with Shopify's real error, Reconnect instead of the form
+    expect(screen.getByText('HTTP 403: {"errors":"Access denied"}')).toBeTruthy();
+    expect(screen.getByText('1 of 2 webhooks failing')).toBeTruthy();
+    expect(screen.queryByLabelText('Shop domain')).toBeNull();
+    expect((screen.getByRole('button', { name: 'Reconnect' }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
     expect(
-      (screen.getByRole('button', { name: 'Connect Shopify' }) as HTMLButtonElement).disabled,
+      (screen.getByRole('button', { name: 'Retry webhook setup' }) as HTMLButtonElement).disabled,
     ).toBe(true);
   });
   it('create key shows the secret exactly once; connect navigates (non-demo)', async () => {
@@ -380,7 +397,25 @@ describe('Integrations', () => {
     });
     fireEvent.click(await screen.findByRole('button', { name: 'Create key' }));
     expect(await screen.findByText('whsec_once')).toBeTruthy();
-    fireEvent.change(screen.getByLabelText('Shop domain'), {
+    fireEvent.click(screen.getByRole('button', { name: 'Retry webhook setup' }));
+    expect(await screen.findByText('All webhooks are set up.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }));
+    await waitFor(() =>
+      expect(go).toHaveBeenCalledWith(expect.stringContaining('oauth/authorize')),
+    );
+  });
+  it('with no connected store, the connect form is shown and navigates', async () => {
+    const r = routes().map((x) =>
+      x[0] === '/integrations'
+        ? (['/integrations', { ...(x[1] as object), shopify: [] }] as typeof x)
+        : x,
+    );
+    mockApi(r);
+    const go = vi.fn();
+    renderInShell(<IntegrationsPage navigate={go} />, {
+      me: { ...ME, user: { ...ME.user, isDemo: false } },
+    });
+    fireEvent.change(await screen.findByLabelText('Shop domain'), {
       target: { value: 'acme.myshopify.com' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Connect Shopify' }));

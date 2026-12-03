@@ -290,8 +290,9 @@ describe('ops helpers folded in from pending', () => {
     );
     const fake = new FakeShopifyClient();
     let calls = 0;
-    fake.registerWebhooks = async () => {
+    fake.registerWebhooks = async (_s, _t, _u, topics) => {
       calls++;
+      return topics.map((topic) => ({ topic, ok: true, error: null }));
     };
     expect(await retryWebhookRegistration(testDb(), testJourneyDeps({ shopify: fake }))).toBe(1);
     expect(calls).toBe(1);

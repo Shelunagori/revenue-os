@@ -2,7 +2,8 @@ import { sql } from 'kysely';
 import { withContext, type Db } from '../../db/client.js';
 import { decrypt } from '../../lib/crypto.js';
 import type { JourneyDeps } from '../journeys/deps.js';
-import { WEBHOOK_TOPICS } from './client.js';
+import { safeShopifyError, WEBHOOK_TOPICS } from './client.js';
+import { saveWebhookResults } from './webhooks.js';
 
 /** Shops whose webhook registration failed at install: retried every 10 minutes. */
 export async function retryWebhookRegistration(
@@ -30,30 +31,24 @@ export async function retryWebhookRegistration(
         )?.access_token_enc,
     );
     if (!enc) continue;
-    try {
-      await deps.shopify.registerWebhooks(
+    const results = await deps.shopify
+      .registerWebhooks(
         s.shop_domain,
         decrypt(enc, deps.env.ENCRYPTION_KEY),
         `${deps.env.WEBHOOK_BASE_URL}/webhooks/shopify`,
         WEBHOOK_TOPICS,
+      )
+      .catch((e: unknown) =>
+        WEBHOOK_TOPICS.map((topic) => ({
+          topic,
+          ok: false,
+          error: safeShopifyError(e instanceof Error ? e.message : String(e)),
+        })),
       );
-      await withContext(db, ctx, (tx) =>
-        tx
-          .updateTable('shopify_shops')
-          .set({ webhooks_registered: true, updated_at: new Date() })
-          .where('shop_domain', '=', s.shop_domain)
-          .execute(),
-      );
+    if (
+      await withContext(db, ctx, (tx) => saveWebhookResults(tx, s.shop_domain, results, new Date()))
+    )
       ok++;
-    } catch {
-      await withContext(db, ctx, (tx) =>
-        tx
-          .updateTable('shopify_shops')
-          .set({ updated_at: new Date() })
-          .where('shop_domain', '=', s.shop_domain)
-          .execute(),
-      );
-    }
   }
   return ok;
 }

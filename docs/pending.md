@@ -93,3 +93,4 @@ Things noticed during a phase but deliberately not done. Each item names the pha
   - Docked journey drawer on wide screens (RD-02).
   - Bulk actions on selected rows (selection exists; no bulk action is defined yet).
   - Set `LINK_BASE_URL`/`APP_URL` to the Vercel URL on Render and re-seed/reset the demo, so stored demo texts carry the public link (RD-19).
+- Shopify: consider moving webhook subscriptions to app-specific `[[webhooks.subscriptions]]` in `shopify.app.toml` (deployed with `shopify app deploy`), keeping install-time registration only as a fallback; and verify the app uses expiring offline access tokens (a reported cause of 403 on `webhookSubscriptionCreate`).

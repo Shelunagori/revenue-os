@@ -17,6 +17,8 @@ class FakeShopify implements ShopifyClient {
   registrations: { shop: string; token: string; callbackUrl: string; topics: string[] }[] = [];
   scope = 'read_orders,write_orders,read_customers,write_discounts';
   failRegistration = false;
+  /** topics that come back 403 with Shopify's body, like the live CHECKOUTS_CREATE failure */
+  forbidden = new Set<string>();
   async createDiscountCode() {
     return { id: 'gid://x' };
   }
@@ -34,6 +36,11 @@ class FakeShopify implements ShopifyClient {
   async registerWebhooks(shop: string, token: string, callbackUrl: string, topics: string[]) {
     if (this.failRegistration) throw new Error('shopify down');
     this.registrations.push({ shop, token, callbackUrl, topics });
+    return topics.map((topic) =>
+      this.forbidden.has(topic)
+        ? { topic, ok: false, error: 'HTTP 403: {"errors":"Access denied for topic"}' }
+        : { topic, ok: true, error: null },
+    );
   }
 }
 
@@ -54,6 +61,7 @@ beforeEach(async () => {
   shopify.registrations = [];
   shopify.scope = 'read_orders,write_orders,read_customers,write_discounts';
   shopify.failRegistration = false;
+  shopify.forbidden = new Set();
   const r = await register(app);
   owner = { token: r.body.accessToken, tenantId: r.body.user.tenantId };
 });
@@ -301,6 +309,60 @@ describe('GET /integrations/shopify/callback', () => {
       }),
     ]);
     expect(JSON.stringify(res.json())).not.toMatch(/shpat_|v1:/);
+  });
+});
+
+describe('per-topic webhook setup', () => {
+  const get = async () =>
+    (
+      await app.inject({
+        method: 'GET',
+        url: '/api/v1/integrations',
+        headers: { authorization: `Bearer ${owner.token}` },
+      })
+    ).json().shopify[0];
+
+  it('one forbidden topic does not stop the others; each topic stores its status and real error', async () => {
+    shopify.forbidden = new Set(['CHECKOUTS_CREATE']);
+    const { state, cookie } = await startInstall();
+    await callback(
+      signedQuery({ code: 'c1', shop: 'acme.myshopify.com', state, timestamp: '1' }),
+      cookie,
+    );
+    const s = await get();
+    expect(s.webhooksRegistered).toBe(false);
+    const byTopic = Object.fromEntries(s.webhookTopics.map((t: { topic: string }) => [t.topic, t]));
+    expect(byTopic.CHECKOUTS_CREATE).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/403.*Access denied/),
+    });
+    expect(byTopic.ORDERS_PAID).toMatchObject({ ok: true, error: null });
+    expect(s.webhookTopics).toHaveLength(8);
+  });
+
+  it('"Retry webhook setup" re-registers and clears the flag once every topic works', async () => {
+    shopify.forbidden = new Set(['CHECKOUTS_CREATE']);
+    const { state, cookie } = await startInstall();
+    await callback(
+      signedQuery({ code: 'c1', shop: 'acme.myshopify.com', state, timestamp: '1' }),
+      cookie,
+    );
+    shopify.forbidden = new Set();
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/integrations/shopify/webhooks/retry',
+      headers: { authorization: `Bearer ${owner.token}` },
+      payload: { shop: 'acme.myshopify.com' },
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(shopify.registrations.at(-1)!.token).toBe('shpat_c1'); // decrypted token, server-side only
+    const s = await get();
+    expect(s.webhooksRegistered).toBe(true);
+    expect(s.webhookTopics.every((t: { ok: boolean }) => t.ok)).toBe(true);
+    const audit = await ownerQuery(
+      `SELECT count(*)::int AS n FROM audit_log WHERE action = 'shopify.webhooks_retried'`,
+    );
+    expect(audit.rows[0].n).toBe(1);
   });
 });
 

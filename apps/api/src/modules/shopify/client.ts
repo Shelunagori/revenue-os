@@ -6,7 +6,7 @@ export interface ShopifyClient {
     accessToken: string,
     callbackUrl: string,
     topics: string[],
-  ): Promise<void>;
+  ): Promise<WebhookTopicResult[]>;
   /** Single-use, once-per-customer percentage code valid until endsAt. */
   createDiscountCode(
     shop: string,
@@ -25,6 +25,19 @@ export interface ShopifyClient {
     id: string,
   ): Promise<{ id: string; status: string }>;
   tagOrder(shop: string, accessToken: string, orderGid: string, tags: string[]): Promise<void>;
+}
+
+/** One topic's registration outcome. `error` is Shopify's own text (bounded, token-redacted). */
+export interface WebhookTopicResult {
+  topic: string;
+  ok: boolean;
+  error: string | null;
+}
+
+/** Shopify error text for storage/logs: tokens redacted, at most ~500 chars. */
+export function safeShopifyError(text: string): string {
+  const clean = text.replace(/\b(shp(at|ss|ca|pa)_|shpua_)[A-Za-z0-9]+/g, '[redacted]');
+  return clean.length > 500 ? `${clean.slice(0, 500)}…` : clean;
 }
 
 export const WEBHOOK_TOPICS = [
@@ -163,28 +176,63 @@ export class HttpShopifyClient implements ShopifyClient {
     if (data.tagsAdd.userErrors.length) throw new Error('tagsAdd rejected');
   }
 
-  async registerWebhooks(shop: string, accessToken: string, callbackUrl: string, topics: string[]) {
+  /** Every topic is tried independently: one failure never stops the others. */
+  async registerWebhooks(
+    shop: string,
+    accessToken: string,
+    callbackUrl: string,
+    topics: string[],
+  ): Promise<WebhookTopicResult[]> {
     const mutation = `mutation Create($topic: WebhookSubscriptionTopic!, $url: URL!) {
       webhookSubscriptionCreate(topic: $topic, webhookSubscription: { callbackUrl: $url, format: JSON }) {
         userErrors { field message }
       }
     }`;
+    const results: WebhookTopicResult[] = [];
     for (const topic of topics) {
+      results.push(await this.registerOne(shop, accessToken, mutation, topic, callbackUrl));
+    }
+    return results;
+  }
+
+  private async registerOne(
+    shop: string,
+    accessToken: string,
+    mutation: string,
+    topic: string,
+    url: string,
+  ): Promise<WebhookTopicResult> {
+    const fail = (error: string) => ({ topic, ok: false, error: safeShopifyError(error) });
+    try {
       const res = await this.fetchFn(`https://${shop}/admin/api/${this.apiVersion}/graphql.json`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-shopify-access-token': accessToken },
-        body: JSON.stringify({ query: mutation, variables: { topic, url: callbackUrl } }),
+        body: JSON.stringify({ query: mutation, variables: { topic, url } }),
         signal: AbortSignal.timeout(10_000),
       });
-      if (!res.ok) throw new Error(`webhook registration ${topic} failed: ${res.status}`);
-      const body = (await res.json()) as {
-        data?: { webhookSubscriptionCreate?: { userErrors: { message: string }[] } };
+      const text = await res.text().catch(() => '');
+      if (!res.ok) return fail(`HTTP ${res.status}: ${text || res.statusText}`);
+      const body = JSON.parse(text || '{}') as {
+        data?: {
+          webhookSubscriptionCreate?: {
+            userErrors: { field?: string[] | null; message: string }[];
+          };
+        };
         errors?: unknown;
       };
+      if (body.errors) return fail(`GraphQL errors: ${JSON.stringify(body.errors)}`);
       const errs = body.data?.webhookSubscriptionCreate?.userErrors ?? [];
       // "already taken" = subscription exists (reinstall): fine.
       const real = errs.filter((e) => !/already been taken/i.test(e.message));
-      if (body.errors || real.length) throw new Error(`webhook registration ${topic} rejected`);
+      if (real.length)
+        return fail(
+          real
+            .map((e) => (e.field?.length ? `${e.message} (${e.field.join('.')})` : e.message))
+            .join('; '),
+        );
+      return { topic, ok: true, error: null };
+    } catch (e) {
+      return fail(`Request failed: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
 }
