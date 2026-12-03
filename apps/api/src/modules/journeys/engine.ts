@@ -1,3 +1,4 @@
+import { linkBaseFrom } from '../../lib/links.js';
 import { randomBytes } from 'node:crypto';
 import { sql } from 'kysely';
 import { withContext, type Db, type Tx } from '../../db/client.js';
@@ -450,7 +451,7 @@ async function deferEvent(
   if (last?.type !== 'paused_wallet_empty') await event(ctx, 'paused_wallet_empty', { step });
 }
 
-const linkBase = (ctx: Ctx) => ctx.deps.env.LINK_BASE_URL ?? ctx.deps.env.WEBHOOK_BASE_URL;
+const linkBase = (ctx: Ctx) => linkBaseFrom(ctx.deps.env);
 async function recoveryLink(ctx: Ctx, step: string): Promise<string | null> {
   if (!ctx.checkout.recovery_url) return null;
   return trackedLink(ctx.tx, {

@@ -115,14 +115,22 @@ export default function Home() {
             <span className="h-2.5 w-2.5 rounded-full bg-line" />
             <span className="h-2.5 w-2.5 rounded-full bg-line" />
           </div>
-          <img
-            src="/product-overview.png"
-            alt="The merchant overview: recovered this week, four KPI cards and a 30-day chart"
-            width={1280}
-            height={800}
-            className="block h-auto w-full"
-            loading="lazy"
-          />
+          {(['light', 'dark'] as const).map((t) => (
+            <img
+              key={t}
+              src={`/product-overview-${t}.png`}
+              alt={
+                t === 'light'
+                  ? 'The merchant overview: recovered revenue, KPI cards, a daily chart and what needs attention'
+                  : ''
+              }
+              aria-hidden={t === 'dark' || undefined}
+              width={1440}
+              height={1000}
+              className={`h-auto w-full ${t === 'light' ? 'theme-light-only' : 'theme-dark-only'}`}
+              loading="lazy"
+            />
+          ))}
         </figure>
       </section>
     </main>

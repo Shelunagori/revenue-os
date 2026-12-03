@@ -2,6 +2,7 @@
 
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { ApiError } from '../lib/api';
+import { Logo } from './shell/Logo';
 
 interface Field {
   name: string;
@@ -46,13 +47,13 @@ export function AuthForm({
 
   return (
     <main className="mx-auto flex min-h-screen max-w-sm flex-col justify-center px-4">
-      <h1 className="mb-6 font-display text-3xl font-semibold text-pine">{title}</h1>
-      <form
-        onSubmit={handle}
-        className="flex flex-col gap-4 rounded-xl bg-white p-6 shadow-sm ring-1 ring-slate-200"
-      >
+      <div className="mb-6">
+        <Logo />
+      </div>
+      <h1 className="mb-6 text-xl font-semibold text-fg">{title}</h1>
+      <form onSubmit={handle} className="card flex flex-col gap-4 p-6">
         {fields.map((f) => (
-          <label key={f.name} className="flex flex-col gap-1 text-sm font-medium">
+          <label key={f.name} className="flex flex-col gap-1.5 text-sm font-medium text-fg">
             {f.label}
             <input
               name={f.name}
@@ -60,12 +61,12 @@ export function AuthForm({
               autoComplete={f.autoComplete}
               defaultValue={f.defaultValue}
               required
-              className="rounded-lg border border-line px-3 py-2 font-normal focus:outline-2 focus:outline-amber"
+              className="field font-normal"
             />
           </label>
         ))}
         {error && (
-          <p role="alert" className="text-sm text-alert">
+          <p role="alert" className="text-sm text-danger">
             {error}
           </p>
         )}
@@ -73,7 +74,7 @@ export function AuthForm({
           {pending ? 'Please wait…' : submitLabel}
         </button>
       </form>
-      {footer && <div className="mt-4 text-sm text-sage">{footer}</div>}
+      {footer && <div className="mt-4 flex flex-col gap-2 text-sm text-fg-2">{footer}</div>}
     </main>
   );
 }

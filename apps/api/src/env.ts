@@ -50,7 +50,8 @@ export const EnvSchema = z.object({
   APP_URL: z.string().url().default('http://localhost:3000'),
   // Public API origin Shopify should POST webhooks to (Render URL, not via Vercel).
   WEBHOOK_BASE_URL: z.string().url().default('http://localhost:4000'),
-  // Public base for tracked recovery links (<base>/r/<token>); defaults to WEBHOOK_BASE_URL.
+  // Public base for tracked recovery links (<base>/r/<token>); defaults to APP_URL (the web
+  // origin proxies /r/* to the API). Must be public in production: it goes to shoppers' phones.
   LINK_BASE_URL: z.string().url().optional(),
   // pg-boss: Neon DIRECT (non-pooled) connection. Unset = no worker (enqueue disabled).
   QUEUE_DATABASE_URL: z.string().url().optional(),
@@ -84,10 +85,32 @@ export const EnvSchema = z.object({
 export type Env = z.infer<typeof EnvSchema>;
 
 export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
-  const parsed = EnvSchema.safeParse(source);
+  const parsed = EnvSchema.superRefine((e, ctx) => {
+    if (e.NODE_ENV !== 'production') return;
+    const base = e.LINK_BASE_URL ?? e.APP_URL;
+    if (isLocalUrl(base))
+      ctx.addIssue({
+        code: 'custom',
+        path: [e.LINK_BASE_URL ? 'LINK_BASE_URL' : 'APP_URL'],
+        message:
+          'tracked links need a public base URL in production (set LINK_BASE_URL or APP_URL)',
+      });
+  }).safeParse(source);
   if (!parsed.success) {
     const issues = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
     throw new Error(`Invalid environment: ${issues}`);
   }
   return parsed.data;
+}
+
+/** localhost, loopback or a bare private host: never valid in a link we send to a shopper. */
+export function isLocalUrl(url: string): boolean {
+  const h = new URL(url).hostname;
+  return (
+    h === 'localhost' ||
+    h.endsWith('.localhost') ||
+    h === '0.0.0.0' ||
+    h === '[::1]' ||
+    /^127\./.test(h)
+  );
 }

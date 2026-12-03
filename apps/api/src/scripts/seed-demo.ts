@@ -9,6 +9,7 @@ import { parseArgs } from 'node:util';
 import { sql } from 'kysely';
 import { createDb } from '../db/client.js';
 import { DEFAULT_SEED, seedPlatform, verifySeed } from '../seed/generator.js';
+import { linkBaseFrom } from '../lib/links.js';
 
 const { values } = parseArgs({
   options: {
@@ -43,7 +44,10 @@ const t = Date.now();
 const res = await seedPlatform(
   db,
   opts,
-  process.env.LINK_BASE_URL ?? process.env.WEBHOOK_BASE_URL ?? 'http://localhost:4000',
+  linkBaseFrom({
+    LINK_BASE_URL: process.env.LINK_BASE_URL,
+    APP_URL: process.env.APP_URL ?? 'http://localhost:3000',
+  }),
 );
 console.warn(
   `seeded ${res.merchants.length} merchants in ${((Date.now() - t) / 1000).toFixed(1)}s; verifying...`,

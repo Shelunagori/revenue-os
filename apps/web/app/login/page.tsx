@@ -30,14 +30,14 @@ export default function LoginPage() {
         <>
           <p>
             Just looking?{' '}
-            <Link href="/" className="text-moss underline">
+            <Link href="/" className="font-medium text-accent-text underline">
               Try the demo
             </Link>{' '}
             without an account.
           </p>
           <p className="mt-2">
             No account?{' '}
-            <Link href="/register" className="text-moss underline">
+            <Link href="/register" className="font-medium text-accent-text underline">
               Create a merchant
             </Link>
           </p>

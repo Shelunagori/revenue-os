@@ -534,7 +534,7 @@ describe('ledger + credits API', () => {
     expect(
       l
         .json()
-        .entries.map((e: { kind: string; walletAmountMinor: number }) => [
+        .items.map((e: { kind: string; walletAmountMinor: number }) => [
           e.kind,
           e.walletAmountMinor,
         ]),
@@ -543,7 +543,7 @@ describe('ledger + credits API', () => {
       ['topup', 10000],
     ]);
     const c = await app.inject({ method: 'GET', url: '/api/v1/billing/credits', headers: auth() });
-    expect(c.json().credits[0]).toMatchObject({
+    expect(c.json().items[0]).toMatchObject({
       status: 'credited',
       reasons: ['link_click'],
       feeMinor: 788,
@@ -555,7 +555,7 @@ describe('ledger + credits API', () => {
       url: '/api/v1/billing/credits',
       headers: { authorization: `Bearer ${other.body.accessToken}` },
     });
-    expect(o.json().credits).toHaveLength(0);
+    expect(o.json().items).toHaveLength(0);
   });
 
   it('billing settings: owner sets fee percent (0-50, 2 decimals)', async () => {

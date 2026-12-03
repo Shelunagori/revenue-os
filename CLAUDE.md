@@ -46,7 +46,7 @@ Public portfolio POC for a Founding CTO application at iSellForYou (cart recover
 - Voice: the AI disclosure is fixed text and always first; the model only requests actions, effects go through the same consent/quiet-hours gates; no card data on calls; no voicemail.
 - Money moves **only** through `postEntry()` (balanced, idempotent, append-only; DB triggers enforce it). Never update balances directly. Store FX details on the entry.
 - Billing credits only with evidence before the order (human link click / our code / answered call) inside 72 h; never holdout.
-- UI follows docs/design.md: one headline number per page, amber only for actions, plain-language copy. Demo accounts are read-mostly (`denyDemo` on destructive routes).
+- UI follows docs/design.md: colours only via the CSS-variable tokens (light + dark, no hex in components); one primary action per view; colour always with a word; plain-language copy; shopper times in their zone; lists are keyset-paginated with filters/sort/range in the URL and loading/empty/error states; axe-clean in both themes on desktop and mobile. Demo accounts are read-mostly (`denyDemo` on destructive routes).
 - Seed changes must keep `verifySeed()` green (it re-checks every business invariant).
 - Redaction erases PII everywhere; only opted-out phones survive as HMAC(pepper, phone) in `suppression_list` (ADR-0023).
 

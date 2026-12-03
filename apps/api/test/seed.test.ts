@@ -23,14 +23,18 @@ const counts = async (tenantId: string) =>
 
 beforeAll(async () => {
   await resetDb();
-  seeded = await seedPlatform(testDb(), {
-    merchants: 5,
-    checkouts: 900,
-    seed: 7,
-    now: NOW,
-    piiPepper: PII_PEPPER,
-    encryptionKey: ENCRYPTION_KEY,
-  });
+  seeded = await seedPlatform(
+    testDb(),
+    {
+      merchants: 5,
+      checkouts: 900,
+      seed: 7,
+      now: NOW,
+      piiPepper: PII_PEPPER,
+      encryptionKey: ENCRYPTION_KEY,
+    },
+    'https://app.revenue-os.test',
+  );
   app = await makeApp({}, { clock: () => NOW });
 }, 120_000);
 afterAll(async () => {
@@ -170,7 +174,7 @@ describe('operator views + reset demo', () => {
       headers: h,
     });
     expect(list.statusCode).toBe(200);
-    expect(list.json().merchants).toHaveLength(5);
+    expect(list.json().items).toHaveLength(5);
     expect(list.json().totals.recoveredRevenueMinor).toBeGreaterThan(0);
     const d = await app.inject({
       method: 'GET',
@@ -250,7 +254,7 @@ describe('ops helpers folded in from pending', () => {
     const h = { authorization: `Bearer ${m.accessToken}` };
     const failed = (
       await app.inject({ method: 'GET', url: '/api/v1/ingestion/events?status=failed', headers: h })
-    ).json().events;
+    ).json().items;
     expect(failed.length).toBeGreaterThan(0);
     const r = await app.inject({
       method: 'POST',
@@ -320,7 +324,15 @@ describe('demo isolation guarantees', () => {
     const { TwilioSmsProvider } = await import('../src/modules/messaging/providers.js');
     const { TwilioVoiceProvider } = await import('../src/modules/voice/providers.js');
     const { testJourneyDeps, RecordingQueue, runJourneys } = await import('./helpers.js');
-    const testStartedAt = (await ownerQuery(`SELECT now() AS t`)).rows[0].t as Date;
+    // Rows that exist before the drive. Not a time bound: the engine stamps created_at with the
+    // injected clock (fixed NOW + h), so a wall-clock bound silently matched nothing after
+    // 2026-12-02 and the test stopped exercising anything.
+    const existing = async (t: string) =>
+      (
+        await ownerQuery(`SELECT id FROM ${t} WHERE tenant_id = $1`, [seeded.demoTenantId])
+      ).rows.map((r) => r.id as string);
+    const beforeMsgs = await existing('outbound_messages');
+    const beforeCalls = await existing('calls');
     const sms: unknown[] = [];
     const calls: unknown[] = [];
     class TS extends TwilioSmsProvider {
@@ -372,14 +384,19 @@ describe('demo isolation guarantees', () => {
     }
     expect(sms).toEqual([]);
     expect(calls).toEqual([]);
-    // created_at is wall-clock, so bound by when this test started, not the fixed NOW
-    const live = (
-      await ownerQuery(
-        `SELECT provider, count(*)::int AS n FROM outbound_messages WHERE tenant_id = $1 AND created_at >= $2 GROUP BY provider`,
-        [seeded.demoTenantId, testStartedAt],
-      )
-    ).rows;
-    expect(live.length).toBeGreaterThan(0);
+    const created = async (t: string, before: string[]) =>
+      (
+        await ownerQuery(
+          `SELECT provider, count(*)::int AS n FROM ${t} WHERE tenant_id = $1 AND NOT (id = ANY($2::uuid[])) GROUP BY provider`,
+          [seeded.demoTenantId, before],
+        )
+      ).rows as { provider: string; n: number }[];
+    const live = await created('outbound_messages', beforeMsgs);
+    const liveCalls = await created('calls', beforeCalls);
+    // the drive must really create sends and calls, or the guard is untested
+    expect(live.reduce((a, r) => a + r.n, 0)).toBeGreaterThan(0);
+    expect(liveCalls.reduce((a, r) => a + r.n, 0)).toBeGreaterThan(0);
+    expect(liveCalls.every((r) => r.provider === 'simulated')).toBe(true);
     expect(live.every((r) => r.provider === 'simulated')).toBe(true);
     for (const t of ['outbound_messages', 'calls'])
       expect(
@@ -521,8 +538,8 @@ describe('demo isolation guarantees', () => {
         headers: h,
       })
     ).json();
-    expect(list.merchants.map((m: { tenantId: string }) => m.tenantId)).not.toContain(realId);
-    expect(list.merchants.every((m: { isDemo: boolean }) => m.isDemo)).toBe(true);
+    expect(list.items.map((m: { tenantId: string }) => m.tenantId)).not.toContain(realId);
+    expect(list.items.every((m: { isDemo: boolean }) => m.isDemo)).toBe(true);
     expect(
       (
         await app.inject({
@@ -555,7 +572,7 @@ describe('demo isolation guarantees', () => {
         headers: { authorization: `Bearer ${login.json().accessToken}` },
       })
     ).json();
-    expect(all.merchants.map((m: { tenantId: string }) => m.tenantId)).toContain(realId);
+    expect(all.items.map((m: { tenantId: string }) => m.tenantId)).toContain(realId);
   });
 
   it('"Reset demo" is rate-limited (3 per 10 minutes)', async () => {
@@ -652,9 +669,9 @@ describe('lists show the shopper, not contact data (UI review)', () => {
           headers: { authorization: `Bearer ${m.accessToken}` },
         })
       ).json();
-    const { journeys } = await get('/api/v1/journeys?limit=20');
+    const { items: journeys } = await get('/api/v1/journeys?limit=25&range=30d');
     const { calls } = await get('/api/v1/calls');
-    const { tasks } = await get('/api/v1/human-queue');
+    const { items: tasks } = await get('/api/v1/human-queue');
     for (const s of [...journeys, ...calls, ...tasks].map((x) => x.shopper)) {
       expect(s.firstName).toMatch(/^[A-Z][a-z]+$/);
       expect(s.itemCount).toBeGreaterThan(0);
@@ -736,10 +753,10 @@ describe('UI review round 3: realistic demo size, story and names', () => {
     const m = (
       await app.inject({ method: 'POST', url: '/api/v1/auth/demo', payload: { as: 'merchant' } })
     ).json();
-    const { journeys } = (
+    const { items: journeys } = (
       await app.inject({
         method: 'GET',
-        url: '/api/v1/journeys?status=recovered&limit=50',
+        url: '/api/v1/journeys?status=recovered&limit=50&range=30d',
         headers: { authorization: `Bearer ${m.accessToken}` },
       })
     ).json();

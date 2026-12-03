@@ -268,8 +268,8 @@ describe('processing: retries, failure state, sweeper', () => {
       headers: { authorization: `Bearer ${token}` },
     });
     expect(res.statusCode).toBe(200);
-    expect(res.json().events).toHaveLength(1);
-    expect(res.json().events[0]).toMatchObject({ id: ev.id, status: 'failed', attempts: 5 });
+    expect(res.json().items).toHaveLength(1);
+    expect(res.json().items[0]).toMatchObject({ id: ev.id, status: 'failed', attempts: 5 });
   });
 
   it('throws (so the queue retries) before the attempt limit', async () => {
@@ -296,7 +296,7 @@ describe('processing: retries, failure state, sweeper', () => {
       url: '/api/v1/ingestion/events',
       headers: { authorization: `Bearer ${other.body.accessToken}` },
     });
-    expect(res.json().events).toHaveLength(0);
+    expect(res.json().items).toHaveLength(0);
   });
 
   it('sweeper re-enqueues pending events whose job was lost', async () => {

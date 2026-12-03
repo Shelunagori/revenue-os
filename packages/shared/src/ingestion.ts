@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ListQuery, page } from './lists.js';
 
 /**
  * Generic webhook (any non-Shopify store platform).
@@ -156,14 +157,14 @@ export const WebhookEventSummary = z.object({
   receivedAt: z.string(),
   processedAt: z.string().nullable(),
 });
-export const WebhookEventsResponse = z.object({ events: z.array(WebhookEventSummary) });
+export const WebhookEventsResponse = page(WebhookEventSummary).extend({
+  counts: z.object({ all: z.number().int(), failed: z.number().int() }),
+});
 export type WebhookEventsResponse = z.infer<typeof WebhookEventsResponse>;
-export const WebhookEventsQuery = z
-  .object({
-    status: WebhookEventStatus.optional(),
-    limit: z.coerce.number().int().min(1).max(200).default(50),
-  })
-  .strict();
+export const WebhookEventsQuery = ListQuery({
+  sort: ['received'] as const,
+  filters: { status: WebhookEventStatus.optional() },
+});
 
 export const ShopifyInstallBody = z.object({ shop: ShopDomain }).strict();
 export const ShopifyInstallResponse = z.object({ authorizeUrl: z.string().url() });

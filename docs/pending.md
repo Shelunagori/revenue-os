@@ -77,9 +77,19 @@ Things noticed during a phase but deliberately not done. Each item names the pha
 - **Split worker service + data retention/partitioning** (docs/scaling.md §2, §4).
 - **`dedupeEquivalent` (quiet-hours.ts) reads the current year from the wall clock** to group zones by their Jan/Jul offsets. Not time-of-day dependent; it should take `now` like the rest of the module.
 - **Clock-matrix CI job**: run `FAKE_NOW=… pnpm test` at night/evening/DST instants in CI (local only for now; Postgres `now()` is not shifted by the shim).
-- **Overview API has no shared Zod schema** (type lives in the web component); move it to `packages/shared` like the other contracts.
+- ~~**Overview API has no shared Zod schema**~~ done in the UI redesign (`OverviewResponse` in `packages/shared`).
 - **Shopper time zone for multi-zone numbers**: lists show the first zone the gate checks; a shopper with an unknown state in a multi-zone country may see a label off by an hour or two (the gate itself checks all zones).
 - **UI talk (after deploy), raised on production:**
   - Operator "Reset demo store" gives no visible feedback: no busy state while it runs (~10-30 s on Render) and no clear success message, so it looks like nothing happened.
   - Operator "Show merchants" renders the whole list at once: no loading state (skeleton/shimmer) and no pagination or search.
   - Overview chart: the "Still maturing" label is drawn under the bars, so a tall bar can cover it ("S█ maturing").
+- ~~**Pre-existing red** `seed.test.ts > demo isolation > creation layer`~~ fixed (RD-20): the wall-clock bound vs the injected clock; proven by reverting the demo guard.
+- **UI redesign follow-ups (2026-12-03):**
+  - The three "UI talk" items above are resolved by the redesign: Reset has a busy state and a success message; Show merchants has skeletons, search, sort and paging; the chart has a legend and shades maturing days without an overlapping label.
+  - Multi-store switcher (D7 ships a single store; the menu is ready for more).
+  - Server-side export jobs for full lists (CSV is limited to the rows on screen).
+  - Live nav counts (pushed, not loaded on navigation).
+  - Paginated SQL `platform_merchants_page()` replacing the in-memory operator paging (RD-01) past ~1,000 merchants.
+  - Docked journey drawer on wide screens (RD-02).
+  - Bulk actions on selected rows (selection exists; no bulk action is defined yet).
+  - Set `LINK_BASE_URL`/`APP_URL` to the Vercel URL on Render and re-seed/reset the demo, so stored demo texts carry the public link (RD-19).

@@ -1550,25 +1550,49 @@ export function simulateMerchant(
     balance += e.walletDelta;
   }
 
-  // A few failed webhook deliveries (for the "replay" action).
-  for (let i = 0; i < 3; i++) {
+  // A few failed webhook deliveries for the "Replay" action. Realistic cause: the store's API
+  // timed out while we fetched details, so all 5 attempts failed. The payload is a stale update of
+  // a checkout we already have, so a replay succeeds and changes nothing (versioned upserts,
+  // ADR-0016). No customer data in these payloads.
+  const stale = rows.checkouts.filter((c) => c.tenant_id === m.tenantId).slice(0, 3);
+  stale.forEach((c, i) => {
     const at = new Date(now.getTime() - between(r, HOUR, 10 * DAY));
+    const older = new Date((c.source_updated_at as Date).getTime() - HOUR).toISOString();
+    const payload =
+      m.platform === 'shopify'
+        ? {
+            id: c.external_id,
+            currency: c.currency,
+            total_price: (Number(c.total_minor) / 100).toFixed(2),
+            line_items: [],
+            created_at: older,
+            updated_at: older,
+          }
+        : {
+            id: `seed-replay-${m.index}-${i}`,
+            type: 'abandoned_checkout',
+            occurred_at: older,
+            data: {
+              checkout_id: c.external_id,
+              customer: {},
+              currency: c.currency,
+              amount_minor: Number(c.total_minor),
+              items: [],
+            },
+          };
     rows.webhookEvents.push({
       tenant_id: m.tenantId,
       source: m.platform,
       topic: m.platform === 'shopify' ? 'checkouts/update' : 'abandoned_checkout',
       external_id: `seed-failed-${m.index}-${i}`,
       occurred_at: at,
-      payload: JSON.stringify({
-        seeded: true,
-        note: 'malformed payload from the store (missing currency)',
-      }),
+      payload: JSON.stringify(payload),
       status: 'failed',
       attempts: 5,
-      last_error: 'missing required field: currency',
+      last_error: 'store API timed out (HTTP 503) on all 5 attempts; safe to replay',
       received_at: at,
     });
-  }
+  });
   return rows;
 }
 
@@ -1779,17 +1803,10 @@ export function simulateDemoMerchant(m: MerchantSpec, o: SeedOptions, linkBase: 
   return rows;
 }
 
-export function linkBaseFrom(env: { LINK_BASE_URL?: string; WEBHOOK_BASE_URL: string }) {
-  return env.LINK_BASE_URL ?? env.WEBHOOK_BASE_URL;
-}
+export { linkBaseFrom } from '../lib/links.js';
 
 /** Seeds (or re-seeds) one merchant. Identity rows must exist; business data must be empty. */
-export async function seedMerchant(
-  db: Db,
-  m: MerchantSpec,
-  o: SeedOptions,
-  linkBase = 'http://localhost:4000',
-) {
+export async function seedMerchant(db: Db, m: MerchantSpec, o: SeedOptions, linkBase: string) {
   await ensureIdentity(db, m, o);
   await writeMerchant(
     db,
@@ -1799,11 +1816,7 @@ export async function seedMerchant(
   );
 }
 
-export async function seedPlatform(
-  db: Db,
-  o: SeedOptions,
-  linkBase = 'http://localhost:4000',
-): Promise<SeedResult> {
+export async function seedPlatform(db: Db, o: SeedOptions, linkBase: string): Promise<SeedResult> {
   const specs = merchantSpecs(o);
   await seedFxHistory(db, o);
   for (const m of specs) await seedMerchant(db, m, o, linkBase);

@@ -1,6 +1,14 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page } from '@playwright/test';
 
+export type Theme = 'light' | 'dark';
+export const THEMES: Theme[] = ['light', 'dark'];
+
+/** Pin the theme before any page script runs (same key the app's head script reads). */
+export async function useTheme(page: Page, theme: Theme) {
+  await page.addInitScript((t) => localStorage.setItem('ros-theme', t), theme);
+}
+
 export async function tryAs(page: Page, who: 'merchant' | 'operator') {
   await page.goto('/');
   await page

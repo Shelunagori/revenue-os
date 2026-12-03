@@ -4,7 +4,11 @@ import { sql } from 'kysely';
 import { z } from 'zod';
 import {
   BillingSettingsBody,
+  CreditsQuery,
+  LedgerQuery,
   IncrementalityQuery,
+  IncrementalitySeriesQuery,
+  type IncrementalitySeriesResponse,
   TopupBody,
   type CreditsResponse,
   type LedgerResponse,
@@ -18,6 +22,7 @@ import type { JourneyDeps } from '../journeys/deps.js';
 import { getSettings, useSimulated } from '../journeys/settings.js';
 import { isPreviewBot } from './links.js';
 import { ensureAccounts, walletState } from './ledger.js';
+import { decodeCursor, effectiveDir, keysetWhere, pageFrom } from '../../lib/paging.js';
 import { incrementality } from './report.js';
 import { applyTopupStatus } from './topups.js';
 
@@ -41,76 +46,122 @@ export async function billingRoutes(
   );
 
   app.get('/billing/ledger', read, async (req): Promise<LedgerResponse> => {
-    const rows = await withContext(db, ctx(req), (tx) =>
-      tx
-        .selectFrom('journal_entries as e')
-        .innerJoin('journal_postings as p', 'p.entry_id', 'e.id')
-        .innerJoin('ledger_accounts as a', 'a.id', 'p.account_id')
-        .select([
-          'e.id',
-          'e.kind',
-          'e.description',
-          'e.fx',
-          'e.created_at',
-          'p.amount_minor',
-          'p.currency',
-        ])
-        .where('a.kind', '=', 'merchant_wallet')
-        .orderBy('e.created_at', 'desc')
-        .orderBy('e.id', 'desc')
-        .limit(200)
-        .execute(),
-    );
-    return {
-      entries: rows.map((r) => ({
-        id: r.id,
-        kind: r.kind,
-        description: r.description,
-        walletAmountMinor: Number(r.amount_minor),
-        currency: r.currency,
-        fx: (r.fx as Record<string, unknown> | null) ?? null,
-        createdAt: iso(r.created_at)!,
-      })),
-    };
+    const q = parse(LedgerQuery, req.query);
+    return withContext(db, ctx(req), async (tx) => {
+      const cursor = q.cursor ? decodeCursor(q.cursor) : undefined;
+      // balance after each entry = running sum over ALL wallet postings (filters apply outside)
+      const inner = sql`(
+        SELECT e.id, e.kind, e.description, e.fx, e.created_at, e.order_id, p.amount_minor, p.currency,
+          (extract(epoch FROM e.created_at) * 1000000)::bigint AS s,
+          sum(p.amount_minor) OVER (ORDER BY e.created_at, e.id) AS balance_after
+        FROM journal_entries e
+        JOIN journal_postings p ON p.entry_id = e.id
+        JOIN ledger_accounts a ON a.id = p.account_id AND a.kind = 'merchant_wallet'
+      ) x`;
+      const where = [sql`true`];
+      if (q.kind) where.push(sql`x.kind = ${q.kind}`);
+      const paged = cursor ? [...where, keysetWhere(sql`x.s`, sql`x.id`, cursor, q.dir)] : where;
+      const dir = effectiveDir(q.dir, cursor) === 'asc' ? sql`ASC` : sql`DESC`;
+      const [rows, total] = await Promise.all([
+        sql<{
+          id: string;
+          kind: 'topup' | 'fee' | 'fee_reversal';
+          description: string;
+          fx: Record<string, unknown> | null;
+          created_at: Date;
+          amount_minor: string;
+          currency: string;
+          s: string;
+          balance_after: string;
+          order_external_id: string | null;
+        }>`SELECT x.*, o.external_id AS order_external_id FROM ${inner}
+          LEFT JOIN orders o ON o.id = x.order_id
+          WHERE ${sql.join(paged, sql` AND `)} ORDER BY x.s ${dir}, x.id ${dir} LIMIT ${q.limit + 1}`.execute(
+          tx,
+        ),
+        sql<{
+          n: number;
+        }>`SELECT count(*)::int AS n FROM ${inner} WHERE ${sql.join(where, sql` AND `)}`.execute(
+          tx,
+        ),
+      ]);
+      const p = pageFrom(rows.rows, { limit: q.limit, cursor, key: (r) => [Number(r.s), r.id] });
+      return {
+        items: p.rows.map((r) => ({
+          id: r.id,
+          kind: r.kind,
+          description: r.description,
+          walletAmountMinor: Number(r.amount_minor),
+          currency: r.currency,
+          fx: r.fx ?? null,
+          createdAt: iso(r.created_at)!,
+          orderExternalId: r.order_external_id,
+          balanceAfterMinor: Number(r.balance_after),
+        })),
+        nextCursor: p.nextCursor,
+        prevCursor: p.prevCursor,
+        total: total.rows[0]?.n ?? 0,
+      };
+    });
   });
 
   app.get('/billing/credits', read, async (req): Promise<CreditsResponse> => {
-    const rows = await withContext(db, ctx(req), (tx) =>
-      tx
-        .selectFrom('credits as c')
-        .innerJoin('orders as o', 'o.id', 'c.order_id')
-        .select([
-          'c.id',
-          'o.external_id',
-          'c.status',
-          'c.reasons',
-          'c.order_amount_minor',
-          'c.order_currency',
-          'c.fee_minor',
-          'c.fee_currency',
-          'c.reversed_fee_minor',
-          'c.shopify_tagged_at',
-          'c.evaluated_at',
-        ])
-        .orderBy('c.created_at', 'desc')
-        .limit(200)
-        .execute(),
-    );
-    return {
-      credits: rows.map((r) => ({
-        id: r.id,
-        orderExternalId: r.external_id,
-        status: r.status,
-        reasons: r.reasons,
-        orderAmountMinor: r.order_amount_minor === null ? null : Number(r.order_amount_minor),
-        orderCurrency: r.order_currency,
-        feeMinor: r.fee_minor === null ? null : Number(r.fee_minor),
-        feeCurrency: r.fee_currency,
-        reversedFeeMinor: Number(r.reversed_fee_minor),
-        taggedOnShopify: !!r.shopify_tagged_at,
-        evaluatedAt: iso(r.evaluated_at),
-      })),
-    };
+    const q = parse(CreditsQuery, req.query);
+    return withContext(db, ctx(req), async (tx) => {
+      const cursor = q.cursor ? decodeCursor(q.cursor) : undefined;
+      const S = sql`(extract(epoch FROM c.created_at) * 1000000)::bigint`;
+      const where = [sql`true`];
+      if (q.status) where.push(sql`c.status = ${q.status}`);
+      if (q.q)
+        where.push(
+          sql`o.external_id ILIKE ${`%${q.q.replace(/[\\%_]/g, (m: string) => `\\${m}`)}%`}`,
+        );
+      const paged = cursor ? [...where, keysetWhere(S, sql`c.id`, cursor, q.dir)] : where;
+      const dir = effectiveDir(q.dir, cursor) === 'asc' ? sql`ASC` : sql`DESC`;
+      const FROM = sql`credits c JOIN orders o ON o.id = c.order_id`;
+      const [rows, total] = await Promise.all([
+        sql<{
+          id: string;
+          external_id: string;
+          status: 'pending' | 'credited' | 'not_credited';
+          reasons: string[];
+          order_amount_minor: string | null;
+          order_currency: string | null;
+          fee_minor: string | null;
+          fee_currency: string | null;
+          reversed_fee_minor: string;
+          shopify_tagged_at: Date | null;
+          evaluated_at: Date | null;
+          s: string;
+        }>`SELECT c.id, o.external_id, c.status, c.reasons, c.order_amount_minor, c.order_currency, c.fee_minor,
+            c.fee_currency, c.reversed_fee_minor, c.shopify_tagged_at, c.evaluated_at, ${S}::text AS s
+          FROM ${FROM} WHERE ${sql.join(paged, sql` AND `)} ORDER BY ${S} ${dir}, c.id ${dir} LIMIT ${q.limit + 1}`.execute(
+          tx,
+        ),
+        sql<{
+          n: number;
+        }>`SELECT count(*)::int AS n FROM ${FROM} WHERE ${sql.join(where, sql` AND `)}`.execute(tx),
+      ]);
+      const p = pageFrom(rows.rows, { limit: q.limit, cursor, key: (r) => [Number(r.s), r.id] });
+      return {
+        items: p.rows.map((r) => ({
+          id: r.id,
+          orderExternalId: r.external_id,
+          status: r.status,
+          reasons: r.reasons,
+          orderAmountMinor: r.order_amount_minor === null ? null : Number(r.order_amount_minor),
+          orderCurrency: r.order_currency,
+          feeMinor: r.fee_minor === null ? null : Number(r.fee_minor),
+          feeCurrency: r.fee_currency,
+          reversedFeeMinor: Number(r.reversed_fee_minor),
+          taggedOnShopify: !!r.shopify_tagged_at,
+          evaluatedAt: iso(r.evaluated_at),
+        })),
+        nextCursor: p.nextCursor,
+        prevCursor: p.prevCursor,
+        total: total.rows[0]?.n ?? 0,
+      };
+    });
   });
 
   app.get('/settings/billing', read, async (req) =>
@@ -280,6 +331,32 @@ export async function billingRoutes(
       incrementality(tx, req.auth!.tenantId!, q.from, q.to, clock()),
     );
   });
+
+  // Rolling 30-day lift ending each of the last N weeks, in one request (was N client calls).
+  app.get(
+    '/reports/incrementality/series',
+    read,
+    async (req): Promise<IncrementalitySeriesResponse> => {
+      const { weeks } = parse(IncrementalitySeriesQuery, req.query);
+      const now = clock();
+      const day = (d: Date) => d.toISOString().slice(0, 10);
+      return withContext(db, ctx(req), async (tx) => {
+        const points: IncrementalitySeriesResponse['points'] = [];
+        for (let i = weeks - 1; i >= 0; i--) {
+          const to = new Date(now.getTime() - i * 7 * 86_400_000);
+          const from = new Date(to.getTime() - 30 * 86_400_000);
+          const r = await incrementality(tx, req.auth!.tenantId!, day(from), day(to), now);
+          points.push({
+            to: day(to),
+            lift: r.lift.absolute,
+            ci95: (r.lift.ci95 as [number, number] | null) ?? null,
+            insufficientData: r.insufficientData,
+          });
+        }
+        return { points };
+      });
+    },
+  );
 }
 
 /** Public tracked-link redirect: <base>/r/<token>. Records the click (bots flagged). */

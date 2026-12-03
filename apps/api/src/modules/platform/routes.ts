@@ -1,6 +1,12 @@
 import type { FastifyInstance } from 'fastify';
 import { sql } from 'kysely';
-import { PlatformAccessQuery, type PlatformTenantsResponse } from '@revenue-os/shared';
+import {
+  MerchantsQuery,
+  PlatformAccessQuery,
+  type MerchantsResponse,
+  type PlatformTenantsResponse,
+} from '@revenue-os/shared';
+import { decodeCursor, pageFrom } from '../../lib/paging.js';
 import type { Db } from '../../db/client.js';
 import { AppError, parse } from '../../lib/errors.js';
 
@@ -62,13 +68,8 @@ export async function operatorRoutes(
 ) {
   const admin = { preHandler: app.requireRole('platform_admin') };
 
-  app.get('/merchants', admin, async (req) => {
-    const q = parse(
-      zod
-        .object({ reason: Reason, days: zod.coerce.number().int().min(1).max(365).default(30) })
-        .strict(),
-      req.query,
-    );
+  app.get('/merchants', admin, async (req): Promise<MerchantsResponse> => {
+    const q = parse(MerchantsQuery, req.query);
     const since = new Date(clock().getTime() - q.days * 86_400_000);
     try {
       const { rows } = await sql<{
@@ -109,10 +110,49 @@ export async function operatorRoutes(
       });
       const sum = (k: 'journeys' | 'recovered' | 'recoveredRevenueMinor' | 'feesMinor') =>
         merchants.reduce((s, m) => s + m[k], 0);
+      // One audited platform call returns every merchant's aggregates (hundreds, not millions),
+      // so search/sort/page happen here; the SECURITY DEFINER function stays unchanged.
+      const needle = q.q?.toLowerCase();
+      const found = needle
+        ? merchants.filter((m) => m.name.toLowerCase().includes(needle))
+        : merchants;
+      const key = (m: (typeof merchants)[number]): string | number =>
+        ({
+          revenue: m.recoveredRevenueMinor,
+          name: m.name.toLowerCase(),
+          journeys: m.journeys,
+          recovered: m.recovered,
+          wallet: m.walletMinor,
+        })[q.sort];
+      const cmp = (a: [string | number, string], b: [string | number, string]) =>
+        a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0;
+      const sign = q.dir === 'asc' ? 1 : -1;
+      const sorted = [...found].sort(
+        (a, b) => sign * cmp([key(a), a.tenantId], [key(b), b.tenantId]),
+      );
+      const cursor = q.cursor ? decodeCursor(q.cursor) : undefined;
+      let window = sorted;
+      if (cursor) {
+        const at = (m: (typeof merchants)[number]) =>
+          sign * cmp([key(m), m.tenantId], [cursor.v, cursor.id]);
+        window =
+          cursor.d === 'next'
+            ? sorted.filter((m) => at(m) > 0)
+            : sorted.filter((m) => at(m) < 0).reverse();
+      }
+      const p = pageFrom(window.slice(0, q.limit + 1), {
+        limit: q.limit,
+        cursor,
+        key: (m) => [key(m), m.tenantId],
+      });
       return {
         days: q.days,
-        merchants,
+        items: p.rows,
+        nextCursor: p.nextCursor,
+        prevCursor: p.prevCursor,
+        total: found.length,
         totals: {
+          merchants: merchants.length,
           journeys: sum('journeys'),
           recovered: sum('recovered'),
           recoveredRevenueMinor: sum('recoveredRevenueMinor'),

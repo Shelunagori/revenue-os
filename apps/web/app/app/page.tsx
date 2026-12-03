@@ -1,15 +1,12 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { OverviewView, type Overview } from '../../components/OverviewView';
-import { api } from '../../lib/api';
+import { Suspense } from 'react';
+import { OverviewPage } from '../../components/pages/OverviewPage';
 
-export default function OverviewPage() {
-  const [data, setData] = useState<Overview | null>(null);
-  useEffect(() => {
-    api<Overview>('/overview')
-      .then(setData)
-      .catch(() => undefined);
-  }, []);
-  return data ? <OverviewView data={data} /> : <p className="text-sage">Loading your numbers…</p>;
+export default function Overview() {
+  return (
+    <Suspense>
+      <OverviewPage />
+    </Suspense>
+  );
 }

@@ -6,11 +6,11 @@ The platform layer for cart recovery at 1,000+ merchants: checkout ingestion, co
 - Decisions: [docs/adr/](docs/adr/) · [docs/decisions-log.md](docs/decisions-log.md) · [docs/pending.md](docs/pending.md)
 - [Scaling to 1,000 merchants](docs/scaling.md) · [Deploy guide](docs/deploy.md) · [2-minute walkthrough](docs/walkthrough.md)
 
-| Overview                                   | Carts                                   | Operator                                   |
-| ------------------------------------------ | --------------------------------------- | ------------------------------------------ |
-| ![Overview](docs/screenshots/overview.png) | ![Carts](docs/screenshots/journeys.png) | ![Operator](docs/screenshots/operator.png) |
+| Overview (light)                                         | Recovery (dark)                                         | Operator (light)                                         |
+| -------------------------------------------------------- | ------------------------------------------------------- | -------------------------------------------------------- |
+| ![Overview](docs/screenshots/overview-light-desktop.png) | ![Recovery](docs/screenshots/recovery-dark-desktop.png) | ![Operator](docs/screenshots/operator-light-desktop.png) |
 
-More: [calls](docs/screenshots/calls.png) · [closers](docs/screenshots/closers.png) · [billing](docs/screenshots/billing.png) · [settings](docs/screenshots/settings.png) · [mobile](docs/screenshots/overview-mobile.png)
+Every page in light and dark, desktop (1440 px) and mobile (390 px), is in [docs/screenshots/](docs/screenshots/); regenerate with `BASE=http://localhost:3000 node apps/web/scripts/screenshots.mjs`.
 
 ## Architecture tour
 

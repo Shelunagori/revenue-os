@@ -19,6 +19,7 @@ export default defineConfig({
   projects: [
     {
       name: 'desktop',
+      testIgnore: /mobile\.spec\.ts/,
       use: { ...devices['Desktop Chrome'], ...(process.env.CI ? {} : { channel: 'chrome' }) },
     },
     {

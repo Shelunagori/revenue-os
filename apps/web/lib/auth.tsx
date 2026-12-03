@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import type { AuthResponse, LoginBody, MeResponse, RegisterBody } from '@revenue-os/shared';
-import { api, refreshSession, setAccessToken } from './api';
+import { api, ApiError, refreshSession, setAccessToken } from './api';
 
 type Status = 'loading' | 'authenticated' | 'anonymous';
 
@@ -27,13 +27,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setStatus('authenticated');
   }, []);
 
-  // Silent session restore on page load via the httpOnly refresh cookie.
+  // Silent session restore on page load via the httpOnly refresh cookie. Only "no valid
+  // session" (401/403) means anonymous; a 429, 5xx or network blip is retried with backoff
+  // instead of bouncing the user to the login page.
   useEffect(() => {
     void (async () => {
-      if (await refreshSession().catch(() => false)) {
-        await loadMe().catch(() => setStatus('anonymous'));
-      } else {
-        setStatus('anonymous');
+      for (let attempt = 0; ; attempt++) {
+        try {
+          if (!(await refreshSession())) return setStatus('anonymous');
+          await loadMe();
+          return;
+        } catch (e) {
+          if ((e instanceof ApiError && e.status === 401) || attempt >= 4)
+            return setStatus('anonymous');
+          await new Promise((r) => setTimeout(r, 500 * 2 ** attempt));
+        }
       }
     })();
   }, [loadMe]);

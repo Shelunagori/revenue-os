@@ -9,6 +9,7 @@ import {
 import { withContext, type Db } from '../../db/client.js';
 import type { Env } from '../../env.js';
 import { decrypt } from '../../lib/crypto.js';
+import { decodeCursor, effectiveDir, keysetWhere, pageFrom } from '../../lib/paging.js';
 import { AppError, parse } from '../../lib/errors.js';
 import { QUEUES, type Queue } from '../../queue/queue.js';
 import { audit } from '../../lib/audit.js';
@@ -155,40 +156,61 @@ export async function ingestionApiRoutes(
     { preHandler: app.requireRole('owner', 'admin', 'agent') },
     async (req): Promise<WebhookEventsResponse> => {
       const q = parse(WebhookEventsQuery, req.query);
-      const rows = await withContext(
+      return withContext(
         db,
         { tenantId: req.auth!.tenantId, userId: req.auth!.userId },
-        (tx) => {
-          let query = tx
-            .selectFrom('webhook_events')
-            .select([
-              'id',
-              'source',
-              'topic',
-              'status',
-              'attempts',
-              'last_error',
-              'received_at',
-              'processed_at',
-            ])
-            .orderBy('received_at', 'desc')
-            .limit(q.limit);
-          if (q.status) query = query.where('status', '=', q.status);
-          return query.execute();
+        async (tx) => {
+          const cursor = q.cursor ? decodeCursor(q.cursor) : undefined;
+          const S = sql`(extract(epoch FROM received_at) * 1000000)::bigint`;
+          const where = [sql`true`];
+          if (q.status) where.push(sql`status = ${q.status}`);
+          if (q.q)
+            where.push(sql`topic ILIKE ${`%${q.q.replace(/[\\%_]/g, (m: string) => `\\${m}`)}%`}`);
+          const paged = cursor ? [...where, keysetWhere(S, sql`id`, cursor, q.dir)] : where;
+          const dir = effectiveDir(q.dir, cursor) === 'asc' ? sql`ASC` : sql`DESC`;
+          const [rows, counts] = await Promise.all([
+            sql<{
+              id: string;
+              source: 'shopify' | 'generic';
+              topic: string;
+              status: WebhookEventsResponse['items'][number]['status'];
+              attempts: number;
+              last_error: string | null;
+              received_at: Date;
+              processed_at: Date | null;
+              s: string;
+            }>`SELECT id, source, topic, status, attempts, last_error, received_at, processed_at, ${S}::text AS s
+            FROM webhook_events WHERE ${sql.join(paged, sql` AND `)}
+            ORDER BY ${S} ${dir}, id ${dir} LIMIT ${q.limit + 1}`.execute(tx),
+            sql<{ all: number; failed: number; total: number }>`SELECT count(*)::int AS all,
+              count(*) FILTER (WHERE status = 'failed')::int AS failed,
+              count(*) FILTER (WHERE ${sql.join(where, sql` AND `)})::int AS total
+            FROM webhook_events`.execute(tx),
+          ]);
+          const p = pageFrom(rows.rows, {
+            limit: q.limit,
+            cursor,
+            key: (r) => [Number(r.s), r.id],
+          });
+          const c = counts.rows[0] ?? { all: 0, failed: 0, total: 0 };
+          return {
+            items: p.rows.map((r) => ({
+              id: r.id,
+              source: r.source,
+              topic: r.topic,
+              status: r.status,
+              attempts: r.attempts,
+              lastError: r.last_error,
+              receivedAt: r.received_at.toISOString(),
+              processedAt: r.processed_at ? r.processed_at.toISOString() : null,
+            })),
+            nextCursor: p.nextCursor,
+            prevCursor: p.prevCursor,
+            total: c.total,
+            counts: { all: c.all, failed: c.failed },
+          };
         },
       );
-      return {
-        events: rows.map((r) => ({
-          id: r.id,
-          source: r.source,
-          topic: r.topic,
-          status: r.status,
-          attempts: r.attempts,
-          lastError: r.last_error,
-          receivedAt: new Date(r.received_at).toISOString(),
-          processedAt: r.processed_at ? new Date(r.processed_at).toISOString() : null,
-        })),
-      };
     },
   );
 }

@@ -68,7 +68,7 @@ describe('human closer queue', () => {
       url: '/api/v1/human-queue',
       headers: { authorization: `Bearer ${a.token}` },
     });
-    expect(q.json().tasks[0]).toMatchObject({
+    expect(q.json().items[0]).toMatchObject({
       id: taskId,
       phoneMasked: '+49*******678',
       claimedBy: null,

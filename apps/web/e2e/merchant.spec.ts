@@ -1,78 +1,125 @@
-import { expect, test } from '@playwright/test';
-import { expectAccessible, tryAs } from './helpers';
+import { expect, test } from './fixtures';
+import { expectAccessible, THEMES, tryAs, useTheme } from './helpers';
 
-test.describe('merchant demo', () => {
-  test('landing is accessible and leads into the store with one click', async ({ page }) => {
-    await page.goto('/');
-    await expect(
-      page.getByRole('heading', { name: 'Bring back the shoppers who almost bought.' }),
-    ).toBeVisible();
-    await expectAccessible(page);
-    await tryAs(page, 'merchant');
-    await expect(page.getByText('Recovered this week')).toBeVisible();
-    await expect(page.locator('.headline-num')).toHaveText(/^\$[\d,]+$/);
-    await expect(page.getByText(/points (more|less) often/)).toBeVisible();
-    await expectAccessible(page);
-  });
+const PAGES: [string, string][] = [
+  ['Recovery', '/app/recovery'],
+  ['Conversations', '/app/conversations'],
+  ['Closer queue', '/app/closers'],
+  ['Wallet & billing', '/app/wallet'],
+  ['Incrementality', '/app/incrementality'],
+  ['Integrations', '/app/integrations'],
+  ['Settings', '/app/settings'],
+];
 
-  test('carts: open a journey and see its timeline', async ({ page }) => {
-    await tryAs(page, 'merchant');
-    await page.getByRole('link', { name: 'Carts' }).click();
-    await expect(page.getByText('Carts we are working on right now')).toBeVisible();
-    await page.locator('tbody tr').first().click();
-    await expect(page.locator('ol li').first()).toBeVisible();
-    await expect(page.getByText('Cart abandoned')).toBeVisible();
-    await expectAccessible(page);
-  });
+for (const theme of THEMES) {
+  test.describe(`merchant demo (${theme})`, () => {
+    test('landing → overview via the demo button, accessible, theme applied without flash', async ({
+      page,
+    }) => {
+      await useTheme(page, theme);
+      await page.goto('/');
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      await expect(
+        page.getByRole('heading', { name: 'Bring back the shoppers who almost bought.' }),
+      ).toBeVisible();
+      await expectAccessible(page);
+      await tryAs(page, 'merchant'); // the one real login: the button itself is under test
+      await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible();
+      await expect(page.getByText('Incremental lift · last 30 days')).toBeVisible();
+      await expect(page.getByText('Needs attention')).toBeVisible();
+      await expectAccessible(page);
+    });
 
-  test('calls: a recent AI call opens with the automated-assistant disclosure', async ({
-    page,
-  }) => {
-    await tryAs(page, 'merchant');
-    await page.getByRole('link', { name: 'Calls' }).click();
-    const calls = page.locator('ul button');
-    await expect(calls.first()).toBeVisible();
-    const n = Math.min(await calls.count(), 15);
-    let found = false;
-    for (let i = 0; i < n && !found; i++) {
-      await calls.nth(i).click();
-      found = await page
-        .getByText(/automated assistant calling on behalf of/)
-        .isVisible()
-        .catch(() => false);
-      if (!found) await page.waitForTimeout(300);
-      found ||= await page
-        .getByText(/automated assistant calling on behalf of/)
-        .isVisible()
-        .catch(() => false);
-    }
-    expect(found).toBe(true);
+    test('every page loads from the sidebar and passes axe', async ({ merchant: page }) => {
+      await useTheme(page, theme);
+      await page.goto('/app');
+      for (const [name, url] of PAGES) {
+        await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name }).click();
+        await page.waitForURL(`**${url}`);
+        await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
+        await page.waitForLoadState('networkidle');
+        await expectAccessible(page);
+      }
+    });
   });
+}
 
-  test('closers: claiming a task reveals the full phone number', async ({ page }) => {
-    await tryAs(page, 'merchant');
-    await page.getByRole('link', { name: 'Closers' }).click();
-    await page.waitForURL('**/app/closers');
-    await expect(page.getByText('Shoppers waiting for a call from your team')).toBeVisible();
-    // wait for the queue to load (headline number replaces the placeholder)
-    await expect(page.locator('.headline-num')).toHaveText(/^\d+$/);
-    const waiting = Number(await page.locator('.headline-num').textContent());
-    expect(waiting).toBeGreaterThan(0); // the seed always has closer tasks waiting
-    await page
-      .getByRole('button', { name: /^Claim/ })
-      .first()
-      .click();
-    await expect(page.getByText(/^\+\d{10,15}$/)).toBeVisible();
-  });
+test('recovery: tabs and filters live in the URL; a row opens the timeline drawer', async ({
+  merchant: page,
+}) => {
+  await page.goto('/app/recovery');
+  await page.getByRole('tab', { name: /Recovered/ }).click();
+  await expect(page).toHaveURL(/tab=recovered/);
+  await page.locator('tbody tr').first().click();
+  const drawer = page.getByRole('dialog');
+  await expect(drawer.getByText('Cart abandoned')).toBeVisible();
+  await expect(page).toHaveURL(/open=/);
+  await expectAccessible(page);
+});
 
-  test('billing and settings: plain-language wallet, locked demo settings', async ({ page }) => {
-    await tryAs(page, 'merchant');
-    await page.getByRole('link', { name: 'Billing' }).click();
-    await expect(page.getByText('Wallet balance')).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Is it working?' })).toBeVisible();
-    await expectAccessible(page);
-    await page.getByRole('link', { name: 'Settings' }).click();
-    await expect(page.getByText(/changes are turned off in the demo store/i)).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Save settings' })).toBeDisabled();
-  });
+test('pagination: next page then back returns the same first row', async ({ merchant: page }) => {
+  await page.goto('/app/recovery?range=90d');
+  const first = await page.locator('tbody tr').first().textContent();
+  await page.getByRole('button', { name: 'Next page' }).click();
+  await expect(page).toHaveURL(/cursor=/);
+  await expect(page.locator('tbody tr').first()).not.toHaveText(first!);
+  await page.getByRole('button', { name: 'Previous page' }).click();
+  await expect(page.locator('tbody tr').first()).toHaveText(first!);
+});
+
+test('conversations: opens a real conversation; the AI call starts with the disclosure', async ({
+  merchant: page,
+}) => {
+  await page.goto('/app/conversations?outcome=talked&range=30d');
+  await expect(page.getByText(/automated assistant/).first()).toBeVisible();
+  await expect(page.getByText('No reply yet')).toHaveCount(0);
+  await expect(page.getByText('Shopper', { exact: true }).first()).toBeVisible(); // the shopper's own words
+});
+
+test('tracked links in texts use the public web origin (APP_URL), never the API host', async ({
+  merchant: page,
+  baseURL,
+}) => {
+  await page.goto('/app/conversations?channel=sms&range=30d');
+  const thread = page.getByRole('region', { name: 'Thread' });
+  await expect(thread.getByText(`${baseURL}/r/`).first()).toBeVisible();
+  await expect(thread).not.toContainText(/:4\d{3}\/r\//);
+});
+
+test('closers: claiming reveals the phone inside the call window, and is refused in plain words outside it', async ({
+  merchant: page,
+}) => {
+  await page.goto('/app/closers');
+  const claims = page.getByRole('button', { name: /^Claim call/ });
+  await expect(claims.first()).toBeVisible();
+  // Open windows come first and use the primary button; whether one is open depends on the hour.
+  if (await claims.first().evaluate((b) => b.classList.contains('btn-primary'))) {
+    await claims.first().click();
+    await expect(page.getByRole('dialog').getByText(/\+\d{10,15}/)).toBeVisible();
+  } else {
+    await claims.first().click();
+    await expect(page.getByRole('alert')).toContainText(
+      "outside 9 am to 9 pm in the shopper's time zone",
+    );
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  }
+});
+
+test('integrations: a failed webhook replays cleanly', async ({ merchant: page }) => {
+  await page.goto('/app/integrations?status=failed');
+  await page.getByRole('button', { name: 'Replay' }).first().click();
+  await expect(page.getByText(/Replayed\./)).toBeVisible();
+});
+
+test('settings are locked in the demo store', async ({ merchant: page }) => {
+  await page.goto('/app/settings');
+  await expect(page.getByText(/changes are turned off in the demo store/i)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Save settings' })).toBeDisabled();
+});
+
+test('old routes redirect', async ({ merchant: page }) => {
+  await page.goto('/app/journeys');
+  await page.waitForURL('**/app/recovery');
+  await page.goto('/app/billing');
+  await page.waitForURL('**/app/wallet');
 });

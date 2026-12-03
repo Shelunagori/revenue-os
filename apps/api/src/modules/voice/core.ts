@@ -1,3 +1,4 @@
+import { linkBaseFrom } from '../../lib/links.js';
 import { useSimulated } from '../journeys/settings.js';
 import { sql } from 'kysely';
 import { withContext, type Db, type Tx } from '../../db/client.js';
@@ -475,7 +476,7 @@ export async function onSpeech(
             journeyId: call.journey_id,
             step,
             targetUrl: prep.j.recovery_url,
-            baseUrl: deps.env.LINK_BASE_URL ?? deps.env.WEBHOOK_BASE_URL,
+            baseUrl: linkBaseFrom(deps.env),
           })
         : null;
 

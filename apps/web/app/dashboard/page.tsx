@@ -10,9 +10,9 @@ function Redirect() {
   useEffect(() => {
     const q = params.toString();
     const to = params.has('topup')
-      ? '/app/billing'
+      ? '/app/wallet'
       : params.has('shopify')
-        ? '/app/settings'
+        ? '/app/integrations'
         : '/app';
     router.replace(q ? `${to}?${q}` : to);
   }, [params, router]);

@@ -6,12 +6,23 @@ import type { NextConfig } from 'next';
 const API_URL = process.env.API_URL ?? 'http://localhost:4000';
 
 const config: NextConfig = {
+  devIndicators: false,
   reactStrictMode: true,
   poweredByHeader: false,
   transpilePackages: ['@revenue-os/shared'],
+  // Old routes (before the redesign) keep working for bookmarks and shared links.
+  async redirects() {
+    return [
+      { source: '/app/journeys', destination: '/app/recovery', permanent: false },
+      { source: '/app/calls', destination: '/app/conversations', permanent: false },
+      { source: '/app/billing', destination: '/app/wallet', permanent: false },
+    ];
+  },
   async rewrites() {
     return [
       { source: '/api/health', destination: `${API_URL}/health` },
+      // Tracked recovery links live on the public web origin (LINK_BASE_URL/APP_URL).
+      { source: '/r/:token', destination: `${API_URL}/r/:token` },
       { source: '/api/:path*', destination: `${API_URL}/api/:path*` },
     ];
   },

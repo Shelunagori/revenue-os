@@ -34,6 +34,7 @@ import { voiceApiRoutes } from './modules/voice/routes.js';
 import { billingRoutes, linkRoutes } from './modules/billing/routes.js';
 import { BILLING_QUEUES, evaluateCredit, tagCreditedOrder } from './modules/billing/credits.js';
 import { refreshFx } from './modules/billing/fx-store.js';
+import { conversationRoutes } from './modules/conversations/routes.js';
 import { overviewRoutes } from './modules/overview/routes.js';
 import { retryWebhookRegistration } from './modules/shopify/retry.js';
 
@@ -151,6 +152,7 @@ export async function buildApp(env: Env, deps: AppDeps = {}): Promise<FastifyIns
       await v1.register(voiceApiRoutes, { db, queue, deps: journeyDeps, clock });
       await v1.register(billingRoutes, { db, deps: journeyDeps, clock });
       await v1.register(overviewRoutes, { db, clock });
+      await v1.register(conversationRoutes, { db, clock });
     },
     { prefix: '/api/v1' },
   );

@@ -2,9 +2,9 @@
 # values in the Partner dashboard). Replace the placeholder URLs with yours.
 # client_id is public; the client secret lives only in SHOPIFY_API_SECRET.
 
-client_id = "REPLACE_WITH_SHOPIFY_API_KEY"
+client_id = "94f53c3d84e8aef59aff17843af61200"
 name = "Revenue OS (dev)"
-application_url = "https://REPLACE-web.vercel.app/dashboard"
+application_url = "https://revenue-os-zeta.vercel.app/dashboard"
 embedded = false
 
 [access_scopes]
@@ -15,7 +15,7 @@ embedded = false
 scopes = "read_orders,write_orders,read_customers,write_discounts"
 
 [auth]
-redirect_urls = ["https://REPLACE-web.vercel.app/api/v1/integrations/shopify/callback"]
+redirect_urls = ["https://revenue-os-zeta.vercel.app/api/v1/integrations/shopify/callback"]
 
 [webhooks]
 api_version = "2026-10"
@@ -23,4 +23,4 @@ api_version = "2026-10"
   # Mandatory GDPR / privacy topics: can only be declared here, not via the Admin API.
   [[webhooks.subscriptions]]
   compliance_topics = ["customers/data_request", "customers/redact", "shop/redact"]
-  uri = "https://REPLACE-api.onrender.com/webhooks/shopify"
+  uri = "https://revenue-os-api-st4a.onrender.com/webhooks/shopify"

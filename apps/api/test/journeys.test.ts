@@ -359,8 +359,8 @@ describe('human routing', () => {
       expect.objectContaining({ target: 'human', reason: 'cart_above_threshold' }),
     ]);
     const q = await app.inject({ method: 'GET', url: '/api/v1/human-queue', headers: auth() });
-    expect(q.json().tasks).toHaveLength(1);
-    expect(q.json().tasks[0].phoneMasked).toBe('+49*******678');
+    expect(q.json().items).toHaveLength(1);
+    expect(q.json().items[0].phoneMasked).toBe('+49*******678');
   });
 
   it('customer asking for a person routes the call to a human', async () => {
@@ -631,9 +631,13 @@ describe('journeys API, live stream, simulator', () => {
   it('lists journeys with masked phone; detail has the timeline; other tenants get 404', async () => {
     await ingest(abandonedEvent({ sms: true }), T('2026-12-01T10:01:00Z'));
     await runJourneys(queue, T('2026-12-01T10:30:00Z'));
-    const list = await app.inject({ method: 'GET', url: '/api/v1/journeys', headers: auth() });
+    const list = await app.inject({
+      method: 'GET',
+      url: '/api/v1/journeys?range=90d',
+      headers: auth(),
+    });
     expect(list.statusCode).toBe(200);
-    const j = list.json().journeys[0];
+    const j = list.json().items[0];
     expect(j).toMatchObject({
       status: 'active',
       checkout: { externalId: 'chk_1', phoneMasked: '+49*******678', totalMinor: 4999 },

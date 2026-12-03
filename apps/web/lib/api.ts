@@ -54,10 +54,13 @@ export function refreshSession(): Promise<boolean> {
   refreshing ??= (async () => {
     try {
       const res = await raw('/auth/refresh', { method: 'POST' });
-      if (!res.ok) {
+      if (res.status === 401 || res.status === 403) {
         setAccessToken(null);
         return false;
       }
+      // Rate limited or server trouble: the session may still be fine, so say so instead of
+      // pretending the user is logged out.
+      if (!res.ok) throw await toError(res);
       setAccessToken(((await res.json()) as { accessToken: string }).accessToken);
       return true;
     } finally {

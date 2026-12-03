@@ -1,6 +1,8 @@
 import { useSimulated } from '../journeys/settings.js';
 import { shoppersByJourney } from '../journeys/shopper.js';
-import type { ShopperInfo } from '@revenue-os/shared';
+import { HumanQueueQuery, type HumanQueueResponse, type ShopperInfo } from '@revenue-os/shared';
+import { sql } from 'kysely';
+import { decodeCursor, effectiveDir, keysetWhere, pageFrom } from '../../lib/paging.js';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { E164 } from '@revenue-os/shared';
@@ -273,55 +275,78 @@ export async function voiceApiRoutes(
   });
 
   /* ---- human closers ---- */
-  app.get('/human-queue', read, async (req) => {
-    const rows = await withContext(db, ctx(req), (tx) =>
-      tx
-        .selectFrom('call_tasks as t')
-        .innerJoin('recovery_journeys as j', 'j.id', 't.journey_id')
-        .innerJoin('checkouts as c', 'c.id', 'j.checkout_id')
-        .select([
-          't.id',
-          't.journey_id',
-          't.reason',
-          't.status',
-          't.not_before',
-          't.not_after',
-          't.to_e164',
-          't.assigned_user_id',
-          't.attempts',
-          'c.total_minor',
-          'c.currency',
-        ])
-        .where('t.target', '=', 'human')
-        .where('t.status', 'in', ['pending', 'in_progress'])
-        .orderBy('t.not_before')
-        .limit(200)
-        .execute()
-        .then(async (rows) => ({
-          rows,
-          shopper: await shoppersByJourney(
-            tx,
-            rows.map((r) => r.journey_id),
-          ),
+  app.get('/human-queue', read, async (req): Promise<HumanQueueResponse> => {
+    const q = parse(HumanQueueQuery, req.query);
+    const now = clock();
+    return withContext(db, ctx(req), async (tx) => {
+      const cursor = q.cursor ? decodeCursor(q.cursor) : undefined;
+      // open call windows first, then the chosen column; encoded as one sortable text key
+      const OPEN = sql`(t.not_before <= ${now} AND t.not_after > ${now})`;
+      const ITEMS = sql`coalesce((SELECT sum(CASE WHEN jsonb_typeof(li->'quantity') = 'number' AND (li->>'quantity')::int > 0
+        THEN (li->>'quantity')::int ELSE 1 END) FROM jsonb_array_elements(CASE WHEN jsonb_typeof(c.line_items) = 'array'
+        THEN c.line_items ELSE '[]'::jsonb END) li), 0)`;
+      const col = {
+        window: sql`lpad(((extract(epoch FROM t.not_before))::bigint)::text, 12, '0')`,
+        cart: sql`lpad(coalesce(c.total_minor, 0)::text, 14, '0')`,
+        items: sql`lpad((${ITEMS})::text, 6, '0')`,
+        reason: sql`t.reason`,
+      }[q.sort];
+      // ascending = open first; the group flag flips with dir so open windows always lead
+      const KEY = sql`((CASE WHEN ${OPEN} THEN ${q.dir === 'asc' ? '0' : '1'} ELSE ${q.dir === 'asc' ? '1' : '0'} END) || ':' || ${col}) COLLATE "C"`;
+      const where = [sql`t.target = 'human'`, sql`t.status IN ('pending', 'in_progress')`];
+      const paged = cursor ? [...where, keysetWhere(KEY, sql`t.id`, cursor, q.dir)] : where;
+      const dir = effectiveDir(q.dir, cursor) === 'asc' ? sql`ASC` : sql`DESC`;
+      const FROM = sql`call_tasks t JOIN recovery_journeys j ON j.id = t.journey_id JOIN checkouts c ON c.id = j.checkout_id`;
+      const [rows, total] = await Promise.all([
+        sql<{
+          id: string;
+          journey_id: string;
+          reason: string;
+          status: string;
+          not_before: Date;
+          not_after: Date;
+          to_e164: string;
+          assigned_user_id: string | null;
+          attempts: number;
+          total_minor: string | null;
+          currency: string | null;
+          open: boolean;
+          k: string;
+        }>`SELECT t.id, t.journey_id, t.reason, t.status, t.not_before, t.not_after, t.to_e164, t.assigned_user_id,
+            t.attempts, c.total_minor, c.currency, ${OPEN} AS open, ${KEY} AS k
+          FROM ${FROM} WHERE ${sql.join(paged, sql` AND `)} ORDER BY ${KEY} ${dir}, t.id ${dir} LIMIT ${q.limit + 1}`.execute(
+          tx,
+        ),
+        sql<{
+          n: number;
+        }>`SELECT count(*)::int AS n FROM ${FROM} WHERE ${sql.join(where, sql` AND `)}`.execute(tx),
+      ]);
+      const p = pageFrom(rows.rows, { limit: q.limit, cursor, key: (r) => [r.k, r.id] });
+      const shopper = await shoppersByJourney(
+        tx,
+        p.rows.map((r) => r.journey_id),
+      );
+      return {
+        items: p.rows.map((r) => ({
+          id: r.id,
+          journeyId: r.journey_id,
+          reason: r.reason,
+          status: r.status,
+          notBefore: iso(r.not_before)!,
+          notAfter: iso(r.not_after)!,
+          phoneMasked: maskPhone(r.to_e164),
+          claimedBy: r.assigned_user_id,
+          attempts: r.attempts,
+          totalMinor: r.total_minor === null ? null : Number(r.total_minor),
+          shopper: shopper(r.journey_id),
+          currency: r.currency,
+          windowOpen: r.open,
         })),
-    );
-    const shopper = rows.shopper;
-    return {
-      tasks: rows.rows.map((r) => ({
-        id: r.id,
-        journeyId: r.journey_id,
-        reason: r.reason,
-        status: r.status,
-        notBefore: iso(r.not_before),
-        notAfter: iso(r.not_after),
-        phoneMasked: maskPhone(r.to_e164),
-        claimedBy: r.assigned_user_id,
-        attempts: r.attempts,
-        totalMinor: r.total_minor === null ? null : Number(r.total_minor),
-        shopper: shopper(r.journey_id),
-        currency: r.currency,
-      })),
-    };
+        nextCursor: p.nextCursor,
+        prevCursor: p.prevCursor,
+        total: total.rows[0]?.n ?? 0,
+      };
+    });
   });
 
   const taskWithJourney = (tx: Tx, id: string) =>
@@ -371,7 +396,10 @@ export async function voiceApiRoutes(
       if (!(await canContact(tx, t.to_e164, 'voice', deps.env.PII_PEPPER)))
         throw new AppError('CONFLICT', 'Customer has no voice consent');
       if (!isAllowedAt(now, zonesOf(t)))
-        throw new AppError('CONFLICT', "Outside the customer's 09:00-21:00 window");
+        throw new AppError(
+          'CONFLICT',
+          "It's outside 9 am to 9 pm in the shopper's time zone. Try again when their call window opens.",
+        );
       await tx
         .updateTable('call_tasks')
         .set({

@@ -7,7 +7,7 @@ import {
   isOrderedSettings,
   JourneySettings,
   JourneySettingsUpdate,
-  JourneyStatus,
+  JourneysQuery,
   ManualConsentBody,
   SimulateInboundBody,
   VOICE_ATTESTATION_STATEMENTS,
@@ -19,6 +19,7 @@ import {
 } from '@revenue-os/shared';
 import { withContext, type Db, type Tx } from '../../db/client.js';
 import { shoppersByJourney } from './shopper.js';
+import { listJourneyIds, STAGE } from './list.js';
 import { audit } from '../../lib/audit.js';
 import { AppError, parse } from '../../lib/errors.js';
 import { maskPhone } from '../../lib/pii.js';
@@ -42,7 +43,7 @@ const iso = (d: Date | string | null) => (d ? new Date(d).toISOString() : null);
 
 async function summaries(
   tx: Tx,
-  where: { id?: string; status?: string; limit: number },
+  where: { id?: string; ids?: string[]; status?: string; limit: number },
 ): Promise<JourneySummary[]> {
   let q = tx
     .selectFrom('recovery_journeys as j')
@@ -61,9 +62,16 @@ async function summaries(
       'c.currency',
       'c.phone_e164',
     ])
+    .select(STAGE.as('stage'))
     .orderBy('j.created_at', 'desc')
     .limit(where.limit);
   if (where.id) q = q.where('j.id', '=', where.id);
+  if (where.ids)
+    q = q.where(
+      'j.id',
+      'in',
+      where.ids.length ? where.ids : ['00000000-0000-0000-0000-000000000000'],
+    );
   if (where.status) q = q.where('j.status', '=', where.status as never);
   const rows = await q.execute();
   const shopper = await shoppersByJourney(
@@ -98,6 +106,7 @@ async function summaries(
     },
     shopper: shopper(r.id),
     contacts: counts.get(r.id) ?? { texts: 0, clicks: 0, calls: 0 },
+    stage: (r.stage ?? null) as JourneySummary['stage'],
   }));
 }
 
@@ -194,16 +203,19 @@ export async function journeyRoutes(
 
   /* -------------------------------- journeys ------------------------------- */
   app.get('/journeys', read, async (req): Promise<JourneysResponse> => {
-    const q = parse(
-      z
-        .object({
-          status: JourneyStatus.optional(),
-          limit: z.coerce.number().int().min(1).max(200).default(50),
-        })
-        .strict(),
-      req.query,
-    );
-    return { journeys: await withContext(db, ctx(req), (tx) => summaries(tx, q)) };
+    const q = parse(JourneysQuery, req.query);
+    return withContext(db, ctx(req), async (tx) => {
+      const page = await listJourneyIds(tx, q, clock());
+      const ids = page.rows.map((r) => r.id);
+      const byId = new Map((await summaries(tx, { ids, limit: q.limit })).map((j) => [j.id, j]));
+      return {
+        items: ids.map((id) => byId.get(id)!),
+        nextCursor: page.nextCursor,
+        prevCursor: page.prevCursor,
+        total: page.total,
+        counts: page.counts,
+      };
+    });
   });
 
   // Live timeline as Server-Sent Events. Read with fetch() (EventSource can't send the bearer token).
@@ -291,8 +303,34 @@ export async function journeyRoutes(
           .orderBy('created_at')
           .orderBy('id')
           .execute();
+        const { rows: msgs } = await sql<{
+          id: string;
+          direction: 'out' | 'in';
+          step: string | null;
+          body: string;
+          status: string;
+          at: Date;
+        }>`
+          SELECT id::text, 'out' AS direction, step, body, status, created_at AS at
+            FROM outbound_messages WHERE journey_id = ${id}
+          UNION ALL
+          SELECT id::text, 'in', intent, body, 'received', received_at
+            FROM inbound_messages WHERE journey_id = ${id}
+          ORDER BY at, id`.execute(tx);
+        const phone = await tx
+          .selectFrom('recovery_journeys as j')
+          .innerJoin('checkouts as c', 'c.id', 'j.checkout_id')
+          .select('c.phone_e164')
+          .where('j.id', '=', id)
+          .executeTakeFirst();
+        const consent = phone?.phone_e164
+          ? await effectiveConsentState(tx, phone.phone_e164, deps.env.PII_PEPPER)
+          : null;
         return {
           journey,
+          // the shopper's phone stays server-side: states only
+          consent: { sms: consent?.sms ?? 'unknown', voice: consent?.voice ?? 'unknown' },
+          messages: msgs.map((m) => ({ ...m, at: iso(m.at)! })),
           events: events.map((e) => ({
             id: Number(e.id),
             journeyId: e.journey_id,

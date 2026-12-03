@@ -1,20 +1,22 @@
 'use client';
 
-import Link from 'next/link';
+import * as D from '@radix-ui/react-dialog';
 import { usePathname, useRouter } from 'next/navigation';
-import { useEffect, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import type {
+  HumanQueueResponse,
+  IntegrationsResponse,
+  JourneySettings,
+  JourneysResponse,
+} from '@revenue-os/shared';
+import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { Skeleton } from './kit/primitives';
+import { CommandPalette } from './shell/CommandPalette';
+import { ShellCtx, type ShellState } from './shell/context';
+import { Sidebar } from './shell/Sidebar';
 
-const NAV = [
-  ['/app', 'Overview'],
-  ['/app/journeys', 'Carts'],
-  ['/app/calls', 'Calls'],
-  ['/app/closers', 'Closers'],
-  ['/app/billing', 'Billing'],
-  ['/app/settings', 'Settings'],
-] as const;
-
-/** Merchant app frame: left rail on desktop, scrollable top bar on mobile. */
+/** App frame for merchants and operators: sidebar (drawer on mobile), ⌘K, shared counts. */
 export function AppShell({
   children,
   operator = false,
@@ -22,9 +24,14 @@ export function AppShell({
   children: ReactNode;
   operator?: boolean;
 }) {
-  const { status, me, logout } = useAuth();
+  const { status, me } = useAuth();
   const router = useRouter();
   const path = usePathname();
+  const [palette, setPalette] = useState(false);
+  const [menu, setMenu] = useState(false);
+  const [simulated, setSimulated] = useState(false);
+  const [platform, setPlatform] = useState<ShellState['platform']>(null);
+  const [counts, setCounts] = useState<ShellState['counts']>({ inProgress: null, closers: null });
 
   useEffect(() => {
     if (status === 'anonymous') router.replace('/login');
@@ -35,56 +42,97 @@ export function AppShell({
     }
   }, [status, me, operator, router]);
 
-  if (status !== 'authenticated' || !me) return <main className="p-8 text-sage">Loading…</main>;
+  const merchant =
+    status === 'authenticated' && !!me && me.user.role !== 'platform_admin' && !operator;
+  const refreshCounts = useCallback(() => {
+    if (!merchant) return;
+    void api<JourneysResponse>('/journeys?limit=10&range=30d')
+      .then((r) => setCounts((c) => ({ ...c, inProgress: r.counts.in_progress })))
+      .catch(() => undefined);
+    void api<HumanQueueResponse>('/human-queue?limit=10')
+      .then((r) => setCounts((c) => ({ ...c, closers: r.total })))
+      .catch(() => undefined);
+  }, [merchant]);
 
-  const out = async () => {
-    await logout();
-    router.push('/');
-  };
+  useEffect(() => {
+    if (!merchant) return;
+    refreshCounts();
+    void api<JourneySettings>('/settings/journey')
+      .then((s) => setSimulated(s.simulatedMode))
+      .catch(() => undefined);
+    void api<IntegrationsResponse>('/integrations')
+      .then((i) => setPlatform(i.shopify.some((s) => !s.uninstalledAt) ? 'Shopify' : 'Webhook'))
+      .catch(() => undefined);
+  }, [merchant, refreshCounts]);
+
+  useEffect(() => setMenu(false), [path]);
+  useEffect(() => {
+    const open = () => setMenu(true);
+    window.addEventListener('shell:menu', open);
+    return () => window.removeEventListener('shell:menu', open);
+  }, []);
+
+  const value = useMemo<ShellState | null>(
+    () =>
+      me
+        ? {
+            me,
+            operator,
+            simulated,
+            platform,
+            counts,
+            openPalette: () => setPalette(true),
+            refreshCounts,
+          }
+        : null,
+    [me, operator, simulated, platform, counts, refreshCounts],
+  );
+
+  if (status !== 'authenticated' || !value) {
+    return (
+      <div className="flex min-h-screen" role="status" aria-label="Loading">
+        <div className="hidden w-[260px] border-r border-border p-4 lg:block">
+          <Skeleton className="h-8 w-32" />
+          <Skeleton className="mt-6 h-12 w-full" />
+          {Array.from({ length: 6 }, (_, i) => (
+            <Skeleton key={i} className="mt-3 h-6 w-full" />
+          ))}
+        </div>
+        <div className="flex-1 p-8">
+          <Skeleton className="h-8 w-48" />
+          <Skeleton className="mt-6 h-40 w-full" />
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div className="min-h-screen lg:grid lg:grid-cols-[220px_1fr]">
-      <aside className="border-b border-line px-5 py-4 lg:min-h-screen lg:border-b-0 lg:border-r lg:py-8">
-        <div className="flex items-center justify-between lg:block">
-          <Link
-            href={operator ? '/operator' : '/app'}
-            className="font-display text-xl font-semibold text-pine"
-          >
-            Revenue OS
-          </Link>
-          <button onClick={out} className="text-sm text-sage hover:text-pine lg:hidden">
-            Log out
-          </button>
-        </div>
-        <p className="mt-1 hidden flex-wrap items-center gap-x-2 gap-y-1 text-sm text-sage lg:flex">
-          <span>{operator ? 'Operator console' : me.tenant?.name}</span>
-          {me.user.isDemo && <span className="pill">Demo</span>}
-        </p>
-        {!operator && (
-          <nav
-            className="-mx-1 mt-4 flex gap-1 overflow-x-auto lg:mx-0 lg:mt-10 lg:flex-col"
-            aria-label="Main"
-          >
-            {NAV.map(([href, label]) => {
-              const active = href === '/app' ? path === '/app' : path.startsWith(href);
-              return (
-                <Link
-                  key={href}
-                  href={href}
-                  aria-current={active ? 'page' : undefined}
-                  className={`whitespace-nowrap rounded-full px-3 py-1.5 text-sm lg:rounded-lg ${active ? 'bg-moss-soft font-semibold text-pine' : 'text-sage hover:text-pine'}`}
-                >
-                  {label}
-                </Link>
-              );
-            })}
-          </nav>
-        )}
-        <button onClick={out} className="mt-10 hidden text-sm text-sage hover:text-pine lg:block">
-          Log out
-        </button>
-      </aside>
-      <main className="mx-auto w-full max-w-5xl px-5 py-8 sm:px-10 lg:py-12">{children}</main>
-    </div>
+    <ShellCtx.Provider value={value}>
+      <div className="min-h-screen lg:grid lg:grid-cols-[260px_minmax(0,1fr)]">
+        <a
+          href="#main"
+          className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 btn-primary"
+        >
+          Skip to content
+        </a>
+        <aside className="sticky top-0 hidden h-screen border-r border-border bg-subtle lg:block">
+          <Sidebar />
+        </aside>
+        <D.Root open={menu} onOpenChange={setMenu}>
+          <D.Portal>
+            <D.Overlay className="fixed inset-0 z-40 bg-black/30 lg:hidden" />
+            <D.Content className="fixed inset-y-0 left-0 z-50 w-[280px] border-r border-border bg-subtle outline-none lg:hidden">
+              <D.Title className="sr-only">Navigation</D.Title>
+              <D.Description className="sr-only">Main navigation</D.Description>
+              <Sidebar onNavigate={() => setMenu(false)} />
+            </D.Content>
+          </D.Portal>
+        </D.Root>
+        <main id="main" className="min-w-0">
+          {children}
+        </main>
+      </div>
+      <CommandPalette open={palette} onOpenChange={setPalette} />
+    </ShellCtx.Provider>
   );
 }
