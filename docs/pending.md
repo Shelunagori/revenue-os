@@ -79,3 +79,7 @@ Things noticed during a phase but deliberately not done. Each item names the pha
 - **Clock-matrix CI job**: run `FAKE_NOW=… pnpm test` at night/evening/DST instants in CI (local only for now; Postgres `now()` is not shifted by the shim).
 - **Overview API has no shared Zod schema** (type lives in the web component); move it to `packages/shared` like the other contracts.
 - **Shopper time zone for multi-zone numbers**: lists show the first zone the gate checks; a shopper with an unknown state in a multi-zone country may see a label off by an hour or two (the gate itself checks all zones).
+- **UI talk (after deploy), raised on production:**
+  - Operator "Reset demo store" gives no visible feedback: no busy state while it runs (~10-30 s on Render) and no clear success message, so it looks like nothing happened.
+  - Operator "Show merchants" renders the whole list at once: no loading state (skeleton/shimmer) and no pagination or search.
+  - Overview chart: the "Still maturing" label is drawn under the bars, so a tall bar can cover it ("S█ maturing").

@@ -35,6 +35,9 @@ openssl rand -hex 16      # QUEUE_DB_PASSWORD
    pnpm db:bootstrap        # creates app_user + queue_user (RLS-bound, least privilege)
    pnpm db:migrate
    ```
+   - Use `sslmode=verify-full` in every Neon URL (strict TLS; `require` is only an alias today and will get weaker in `pg` 9).
+   - Neon's owner is not a superuser. Bootstrap only sets LOGIN + password, then **verifies** that neither role is superuser or can bypass RLS, create roles or create databases, and refuses to finish otherwise.
+   - If Node times out connecting from your laptop (`ETIMEDOUT` on every address, while `nc -vz <host> 5432` succeeds), give each address more time: `export NODE_OPTIONS="--network-family-autoselection-attempt-timeout=2000"`. Node 22 tries each address for only 250 ms, which a cold, distant Neon compute can exceed. Render doesn't need this.
 4. Build the two app URLs:
    - `DATABASE_URL` = `postgres://app_user:<APP_DB_PASSWORD>@<POOLED host>/neondb?sslmode=require`
    - `QUEUE_DATABASE_URL` = `postgres://queue_user:<QUEUE_DB_PASSWORD>@<DIRECT host>/neondb?sslmode=require` (pg-boss **must** use the direct host, ADR-0005)
