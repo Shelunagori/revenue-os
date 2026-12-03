@@ -1,19 +1,19 @@
 {
-  "generatedAt": "2026-12-03T12:25:43.845Z",
-  "commit": "a0ae71b+dirty",
+  "generatedAt": "2026-12-03T12:53:48.877Z",
+  "commit": "572e5bd",
   "apiTests": {
     "total": 534,
     "passed": 534,
     "failed": 0
   },
   "webTests": {
-    "total": 76,
-    "passed": 76,
+    "total": 79,
+    "passed": 79,
     "failed": 0
   },
   "coverage": {
     "lines": 97.52,
-    "branches": 85.7,
+    "branches": 85.69,
     "functions": 95.54,
     "statements": 97.52
   },
