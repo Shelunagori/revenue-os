@@ -41,9 +41,14 @@ export default function Home() {
     <main className="mx-auto max-w-5xl px-5 pb-20 pt-8 sm:px-8">
       <header className="flex items-center justify-between">
         <span className="font-display text-xl font-semibold text-pine">Revenue OS</span>
-        <Link href="/login" className="text-sm text-sage hover:text-pine">
-          Log in
-        </Link>
+        <nav aria-label="Main" className="flex items-center gap-4 text-sm">
+          <Link href="/architecture" className="text-sage hover:text-pine">
+            Architecture
+          </Link>
+          <Link href="/login" className="text-sage hover:text-pine">
+            Log in
+          </Link>
+        </nav>
       </header>
 
       <div className="mt-16 grid gap-14 lg:grid-cols-[1.1fr_1fr] lg:items-start">

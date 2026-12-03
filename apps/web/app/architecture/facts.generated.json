@@ -1,0 +1,53 @@
+{
+  "generatedAt": "2026-12-03T12:25:43.845Z",
+  "commit": "a0ae71b+dirty",
+  "apiTests": {
+    "total": 534,
+    "passed": 534,
+    "failed": 0
+  },
+  "webTests": {
+    "total": 76,
+    "passed": 76,
+    "failed": 0
+  },
+  "coverage": {
+    "lines": 97.52,
+    "branches": 85.7,
+    "functions": 95.54,
+    "statements": 97.52
+  },
+  "e2e": {
+    "total": 25,
+    "passed": 25,
+    "failed": 0,
+    "axeChecks": 11
+  },
+  "k6": [
+    {
+      "scenario": "dashboard",
+      "runs": 3,
+      "requests": 31315,
+      "ratePerSec": 521.3106365353115,
+      "p95Ms": 133.59222049999994,
+      "failedRate": 0
+    },
+    {
+      "scenario": "wallet-race",
+      "runs": 3,
+      "requests": 801,
+      "ratePerSec": 1094.018432096298,
+      "p95Ms": 132.947084,
+      "failedRate": 0
+    },
+    {
+      "scenario": "webhooks",
+      "runs": 3,
+      "requests": 23996,
+      "ratePerSec": 799.732572627177,
+      "p95Ms": 87.9335723,
+      "failedRate": 0
+    }
+  ],
+  "walletVerified": true
+}

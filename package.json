@@ -15,6 +15,10 @@
     "db:migrate": "pnpm --filter @revenue-os/api db:migrate",
     "db:seed": "pnpm --filter @revenue-os/api db:seed",
     "format": "prettier --write .",
+    "arch:measure": "mkdir -p reports && pnpm --filter @revenue-os/api exec vitest run --coverage --coverage.reporter=text-summary --coverage.reporter=json-summary --coverage.reportsDirectory=../../reports/api-coverage --reporter=default --reporter=json --outputFile.json=../../reports/api-vitest.json && pnpm --filter @revenue-os/web exec vitest run --reporter=default --reporter=json --outputFile.json=../../reports/web-vitest.json",
+    "arch:e2e": "mkdir -p reports && PLAYWRIGHT_JSON_OUTPUT_NAME=../../reports/playwright.json pnpm --filter @revenue-os/web exec playwright test --reporter=list,json",
+    "arch:facts": "node apps/web/scripts/arch-facts.ts && prettier --write apps/web/app/architecture/facts.generated.json README.md",
+    "arch:check": "node apps/web/scripts/arch-facts.ts --check",
     "prepare": "husky"
   },
   "devDependencies": {

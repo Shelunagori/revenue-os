@@ -246,3 +246,22 @@
 /* Grid/flex children may shrink below their content: wide tables scroll inside their card
    instead of widening the page on phones. */
 .grid > *, .card { min-width: 0; }
+
+/* /architecture: the lit path "flows"; globals already stop it under reduced motion */
+@keyframes arch-dash {
+  to {
+    stroke-dashoffset: -22;
+  }
+}
+.arch-flow {
+  stroke-dasharray: 6 5;
+  animation: arch-dash 0.9s linear infinite;
+}
+@keyframes arch-glow {
+  50% {
+    box-shadow: 0 0 0 6px var(--accent-soft);
+  }
+}
+.arch-pulse {
+  animation: arch-glow 1.6s ease-in-out infinite;
+}

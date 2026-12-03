@@ -2,7 +2,7 @@
 
 The platform layer for cart recovery at 1,000+ merchants: checkout ingestion, consent-aware SMS → AI voice → human orchestration, compliance (consent, STOP, quiet hours), and a double-entry prepaid wallet. It is a portfolio POC, built in phases. **All 7 phases are done** (foundation, ingestion, orchestration + compliance, AI voice + human closers, wallet + attribution, dashboard + demo, proof).
 
-- Architecture: [docs/architecture.md](docs/architecture.md)
+- Live demo: [revenue-os-zeta.vercel.app](https://revenue-os-zeta.vercel.app) · Architecture: [animated system page](https://revenue-os-zeta.vercel.app/architecture) · [docs/architecture.md](docs/architecture.md)
 - Decisions: [docs/adr/](docs/adr/) · [docs/decisions-log.md](docs/decisions-log.md) · [docs/pending.md](docs/pending.md)
 - [Scaling to 1,000 merchants](docs/scaling.md) · [Deploy guide](docs/deploy.md) · [2-minute walkthrough](docs/walkthrough.md)
 
@@ -36,16 +36,21 @@ Browser ──same-origin /api/*──▶ Next.js ───────┘      
 
 ## How we know it's correct
 
-| check                                                                                                       | what it proves                                                                                                                                                                                                                                                                   |
-| ----------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **497 unit + integration tests** against real Postgres (API coverage 97% lines / 85% branches, CI gate 80%) | business rules, webhooks, consent, quiet hours, billing                                                                                                                                                                                                                          |
-| **RLS tests for every tenant table**                                                                        | cross-tenant reads _and_ writes fail at the database, not just in code                                                                                                                                                                                                           |
-| **Ledger triggers + tests**                                                                                 | unbalanced, edited or deleted entries are rejected by Postgres itself                                                                                                                                                                                                            |
-| **Seed verifier** (`verifySeed()`): 25 merchants, ~20k checkouts                                            | after generating the demo data, it re-checks every invariant: no contact without consent, none in quiet hours, holdout never contacted, credits only with evidence before the order, ledger balanced, wallet = Σ postings, no orphan closer tasks. The seed fails if any breaks. |
-| **k6 wallet race** + `k6-verify`                                                                            | hundreds of concurrent top-ups and duplicated, overlapping partial refunds on **one** wallet leave 0 unbalanced entries, 0 drift, 0 double postings                                                                                                                              |
-| **Demo isolation tests**                                                                                    | a demo tenant never reaches Twilio (SMS, calls, bridge, send time), even with simulated mode off and Twilio configured; the demo operator only sees demo merchants                                                                                                               |
-| **Playwright** (desktop + mobile, axe WCAG 2.1 AA) on every push                                            | the demo flows work in a real browser and stay accessible                                                                                                                                                                                                                        |
-| **gitleaks** over the full git history on every push                                                        | no secret ever committed                                                                                                                                                                                                                                                         |
+<!-- proof:start -->
+
+Measured on 3 Dec 2026 at `a0ae71b+dirty`: **534/534** API unit + integration tests against real Postgres (coverage 97.5% lines / 85.7% branches; CI gate 80%) · **76/76** web unit tests · **25/25** Playwright tests (desktop + mobile, 11 axe WCAG 2.1 AA checks in the specs) · wallet invariants hold after every k6 race.
+<!-- proof:end -->
+
+| check                                                                                       | what it proves                                                                                                                                                                                                                                                                   |
+| ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Unit + integration tests** against real Postgres (counts and coverage above; CI gate 80%) | business rules, webhooks, consent, quiet hours, billing                                                                                                                                                                                                                          |
+| **RLS tests for every tenant table**                                                        | cross-tenant reads _and_ writes fail at the database, not just in code                                                                                                                                                                                                           |
+| **Ledger triggers + tests**                                                                 | unbalanced, edited or deleted entries are rejected by Postgres itself                                                                                                                                                                                                            |
+| **Seed verifier** (`verifySeed()`) over every generated merchant                            | after generating the demo data, it re-checks every invariant: no contact without consent, none in quiet hours, holdout never contacted, credits only with evidence before the order, ledger balanced, wallet = Σ postings, no orphan closer tasks. The seed fails if any breaks. |
+| **k6 wallet race** + `k6-verify`                                                            | hundreds of concurrent top-ups and duplicated, overlapping partial refunds on **one** wallet leave 0 unbalanced entries, 0 drift, 0 double postings                                                                                                                              |
+| **Demo isolation tests**                                                                    | a demo tenant never reaches Twilio (SMS, calls, bridge, send time), even with simulated mode off and Twilio configured; the demo operator only sees demo merchants                                                                                                               |
+| **Playwright** (desktop + mobile, axe WCAG 2.1 AA) on every push                            | the demo flows work in a real browser and stay accessible                                                                                                                                                                                                                        |
+| **gitleaks** over the full git history on every push                                        | no secret ever committed                                                                                                                                                                                                                                                         |
 
 ### About the demo data
 
@@ -59,22 +64,28 @@ None of this touches the product code: the dashboard computes the same numbers f
 
 ## Load results (k6)
 
-One Node process (API + worker), production builds, Postgres 16, Apple M4. CI runs the same scripts on 2-vCPU runners. Details and the capacity math: [docs/scaling.md](docs/scaling.md).
+Generated by `pnpm arch:facts` from the latest `k6/bench.sh` run (same source as the /architecture page; never edited by hand). Each scenario runs 3 times against a fresh local database with `NODE_ENV=production`; the table shows the median. Capacity math: [docs/scaling.md](docs/scaling.md).
 
-| scenario                                                     | result                                                                                                  |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
-| Wallet race: 200 top-ups + 600 refund webhooks on one wallet | 1,500–1,700 req/s, p95 52–69 ms, 0 errors, ledger invariants hold                                       |
-| Webhook ingestion: 800 signed req/s for 30 s, 20% duplicates | p95 39 ms, p99 53 ms, 0 errors                                                                          |
-| Worker drain                                                 | ~200 events/s per process (was 0.5 before batching)                                                     |
-| Dashboard read mix, 30 VUs                                   | 1,610 req/s, p95 37 ms (was 69 req/s before migration 0009)                                             |
-| Free-tier smoke (Render + Neon free)                         | _free tier, not representative_: see [deploy guide](docs/deploy.md#8-free-tier-smoke-label-it-honestly) |
+<!-- k6:start -->
+
+Measured on 3 Dec 2026 at `a0ae71b+dirty`.
+
+| scenario                                      | throughput (median) | p95 (median) | errors | runs |
+| --------------------------------------------- | ------------------- | ------------ | ------ | ---- |
+| Wallet race (top-ups + refunds on one wallet) | 1,094 req/s         | 133 ms       | 0.00%  | 3    |
+| Signed webhook ingestion                      | 800 req/s           | 88 ms        | 0.00%  | 3    |
+| Dashboard read mix                            | 521 req/s           | 134 ms       | 0.00%  | 3    |
+| Wallet invariants after the race              | Hold in every run   |              |        |      |
+
+<!-- k6:end -->
+
+Dashboard p95 rose from ~50 ms (Phase 7) to ~130 ms after the redesign's extra queries; measured, tracked in [pending.md](docs/pending.md), not yet optimised.
 
 Run locally (API started with high rate limits, e.g. `RATE_LIMIT_GLOBAL_PER_MIN=1000000 RATE_LIMIT_AUTH_PER_MIN=100000`):
 
 ```bash
-pnpm --filter @revenue-os/api k6:fixture > k6/fixture.json
-docker run --rm -v "$PWD/k6:/k6" -w /k6 -e API_URL=http://host.docker.internal:4000 grafana/k6:0.54.0 run wallet-race.js
-pnpm --filter @revenue-os/api k6:verify <tenantId>
+ENV_FILE=/abs/path/to/api.env API_URL=http://host.docker.internal:4000 ./k6/bench.sh   # 3 runs of each scenario
+pnpm arch:facts   # updates this table and the page
 ```
 
 End-to-end: `pnpm --filter @revenue-os/web e2e` (with the API and web running).

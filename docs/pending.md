@@ -94,3 +94,14 @@ Things noticed during a phase but deliberately not done. Each item names the pha
   - Bulk actions on selected rows (selection exists; no bulk action is defined yet).
   - Set `LINK_BASE_URL`/`APP_URL` to the Vercel URL on Render and re-seed/reset the demo, so stored demo texts carry the public link (RD-19).
 - Shopify: consider moving webhook subscriptions to app-specific `[[webhooks.subscriptions]]` in `shopify.app.toml` (deployed with `shopify app deploy`), keeping install-time registration only as a fallback.
+
+## From the /architecture page
+
+- **Dashboard read-path regression (measured, not optimised).** k6 dashboard mix (30 VUs, 60 s, fresh local DB, `NODE_ENV=production`, median of 3): p95 ~134 ms, ~450–600 req/s. Same machine, same day, the Phase 7 code (`4ace329`, own fresh DB + its own seed): p95 46–54 ms, 1,030–1,230 req/s. Findings so far:
+  - Not environment alone: the old code is ~2.5× faster on the same machine today. (The machine does explain the gap between today's old-code numbers and the README's original 37 ms.)
+  - Not lock contention: the mix is read-only.
+  - Not pool size: `createDb` max = 10 in both versions.
+  - Not background work: both APIs idle at ~2–4% CPU; no new per-request hook or plugin in `app.ts`/`plugins/` since Phase 7.
+  - Where: unloaded median per request, old → new: `/overview` 13.0 → 25.8 ms, `/journeys?limit=25` 2.7 → 6.0, `/billing/credits` 2.8 → 4.2, `/calls` 3.2 → 5.3, `/human-queue` 2.2 → 3.4, `/billing/wallet` 1.9 → 2.2. `overview/routes.ts` grew +219 lines since Phase 7; lists gained total counts (`lib/paging.ts`).
+  - Not yet done: per-request query count (statement logging was swamped by pg-boss polling: needs `log_line_prefix` with `%d` or `pg_stat_statements`), `EXPLAIN (ANALYZE, BUFFERS)` of the new overview and count queries, then an index or a cached count.
+- **Wallet race and webhooks are not regressed:** the Phase 7 code on the same machine was as slow or slower (race p95 266–365 ms vs 113–207 now; webhooks 97–101 vs 85–99). The README's original 52–69 ms / 39 ms were from a quieter machine. The wallet race is only 801 requests (~1 s), so its p95 is noisy; a longer race would give a steadier number.

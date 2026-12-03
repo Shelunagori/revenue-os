@@ -1,5 +1,5 @@
 import { expect, test } from './fixtures';
-import { expectAccessible, THEMES, tryAs, useTheme } from './helpers';
+import { configuredLinkBase, expectAccessible, THEMES, tryAs, useTheme } from './helpers';
 
 const PAGES: [string, string][] = [
   ['Recovery', '/app/recovery'],
@@ -89,13 +89,15 @@ test('conversations: opens a real conversation; the AI call starts with the disc
   await expect(page.getByText('Shopper', { exact: true }).first()).toBeVisible(); // the shopper's own words
 });
 
-test('tracked links in texts use the public web origin (APP_URL), never the API host', async ({
+test('tracked links in texts use the configured public base (LINK_BASE_URL / APP_URL), never the API host', async ({
   merchant: page,
-  baseURL,
 }) => {
+  // compare with the configured base, not the port this run happens to serve on
+  const base = configuredLinkBase();
+  expect(base).not.toMatch(/:4\d{3}$/);
   await page.goto('/app/conversations?channel=sms&range=30d');
   const thread = page.getByRole('region', { name: 'Thread' });
-  await expect(thread.getByText(`${baseURL}/r/`).first()).toBeVisible();
+  await expect(thread.getByText(`${base}/r/`).first()).toBeVisible();
   await expect(thread).not.toContainText(/:4\d{3}\/r\//);
 });
 
@@ -111,9 +113,12 @@ test('closers: claiming reveals the phone inside the call window, and is refused
     await expect(page.getByRole('dialog').getByText(/\+\d{10,15}/)).toBeVisible();
   } else {
     await claims.first().click();
-    await expect(page.getByRole('alert')).toContainText(
-      "outside 9 am to 9 pm in the shopper's time zone",
-    );
+    // filter by text: Next's (empty) route announcer is also role="alert"
+    await expect(
+      page
+        .getByRole('alert')
+        .filter({ hasText: "outside 9 am to 9 pm in the shopper's time zone" }),
+    ).toBeVisible();
     await expect(page.getByRole('dialog')).toHaveCount(0);
   }
 });

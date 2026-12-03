@@ -1,4 +1,7 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import AxeBuilder from '@axe-core/playwright';
+import { linkBaseFrom } from '../../api/src/lib/links';
 import { expect, type Page } from '@playwright/test';
 
 export type Theme = 'light' | 'dark';
@@ -28,4 +31,24 @@ export async function expectAccessible(page: Page) {
       ),
     ),
   ).toEqual([]);
+}
+
+/**
+ * The base the API puts in tracked links, resolved exactly like the API does
+ * (LINK_BASE_URL, else APP_URL, else the env default): process env first, then apps/api/.env.
+ */
+export function configuredLinkBase(): string {
+  const file = fileURLToPath(new URL('../../api/.env', import.meta.url));
+  const fromFile: Record<string, string> = {};
+  if (existsSync(file)) {
+    for (const line of readFileSync(file, 'utf8').split('\n')) {
+      const m = /^\s*(LINK_BASE_URL|APP_URL)\s*=\s*(.*?)\s*$/.exec(line);
+      if (m) fromFile[m[1]!] = m[2]!.replace(/^["']|["']$/g, '');
+    }
+  }
+  const pick = (k: 'LINK_BASE_URL' | 'APP_URL') => process.env[k] || fromFile[k] || undefined;
+  return linkBaseFrom({
+    LINK_BASE_URL: pick('LINK_BASE_URL'),
+    APP_URL: pick('APP_URL') ?? 'http://localhost:3000',
+  });
 }

@@ -18,7 +18,7 @@ export function setup() {
 
 const PATHS = [
   '/overview',
-  '/journeys?limit=20',
+  '/journeys?limit=25', // list page sizes are 10, 25 or 50
   '/billing/wallet',
   '/billing/credits',
   '/calls',
